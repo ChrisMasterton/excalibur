@@ -193,6 +193,47 @@ test('recovery storage failures are visible and do not block editing', async ({ 
   await expect(page.getByRole('textbox', { name: 'Mermaid source' })).toHaveValue('flowchart TD\n A[Keep editing] --> B')
 })
 
+test('full browser storage preserves editing, file saves, and retrying persistence', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  await openProjectFile(page, 'Review', `${root}/first.mmd`)
+  await page.evaluate(() => {
+    let low = 0
+    let high = 12 * 1024 * 1024
+    while (low < high) {
+      const size = Math.ceil((low + high) / 2)
+      try { localStorage.setItem('test-quota-filler', 'x'.repeat(size)); low = size }
+      catch { high = size - 1 }
+    }
+  })
+  await openProjectFile(page, 'Review', `${root}/second.mmd`)
+  await expect(page.getByRole('alert')).toContainText('Open tabs could not be remembered')
+  await enterEditMode(page)
+  const source = page.getByRole('textbox', { name: 'Mermaid source' })
+  const edited = 'flowchart TD\n A[Still editable with full storage] --> B'
+  await source.fill(edited)
+  await expect(page.getByRole('alert')).toContainText('Recovery could not be updated')
+  // A successful recovery write must not clear the independent session warning.
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(async () => (await getMockState(page)).savedFiles[`${root}/second.mmd`]).toBe(edited)
+  await expect(page.getByRole('alert')).toContainText('Open tabs could not be remembered')
+  // Changing a remembered preference must also remain usable while storage is full.
+  await page.getByRole('button', { name: 'Hide code', exact: true }).click()
+  await page.getByRole('button', { name: 'Show code', exact: true }).click()
+  const latest = `${edited}\n B --> C[Retry includes latest edits]`
+  await source.fill(latest)
+  await page.evaluate(() => localStorage.removeItem('test-quota-filler'))
+  await page.getByRole('button', { name: 'Retry storage', exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  const stored = await page.evaluate(() => ({
+    session: JSON.parse(localStorage.getItem('excalibur.openDocuments')!),
+    recovery: JSON.parse(localStorage.getItem('excalibur.recoveryDocuments')!),
+  }))
+  expect(stored.session.documents.map((document: { path: string }) => document.path)).toEqual([`${root}/first.mmd`, `${root}/second.mmd`])
+  expect(stored.recovery[0].mermaid.history.text).toBe(latest)
+  expect(errors).toEqual([])
+})
+
 test('all native startup paths are opened', async ({ page }) => {
   await page.addInitScript(({ root }) => {
     const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__

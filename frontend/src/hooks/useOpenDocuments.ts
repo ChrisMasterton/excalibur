@@ -48,6 +48,8 @@ export type DocumentPatch = Partial<
   Pick<OpenDocument, 'path' | 'name' | 'displayName' | 'title' | 'diagramType' | 'dirty' | 'mode'>
 >
 
+export type QueueDocumentSave = (id: string, save: (document: OpenDocument) => Promise<void>) => Promise<void>
+
 export type StoredOpenDocument = { kind: DiagramKind; path: string }
 export type StoredOpenDocuments = { documents: StoredOpenDocument[]; activeIndex: number }
 
@@ -94,12 +96,12 @@ export function readStoredOpenDocuments(): StoredOpenDocuments {
     const activeIndex = typeof parsed.activeIndex === 'number' ? parsed.activeIndex : 0
     return { documents, activeIndex }
   } catch {
-    window.localStorage.removeItem(OPEN_DOCUMENTS_KEY)
+    try { window.localStorage.removeItem(OPEN_DOCUMENTS_KEY) } catch { /* Storage may be unavailable. */ }
     return empty
   }
 }
 
-export function writeStoredOpenDocuments(documents: OpenDocument[], activeId: string | null) {
+function writeStoredOpenDocuments(documents: OpenDocument[], activeId: string | null) {
   const saved = documents.filter((document) => document.path)
   const stored: StoredOpenDocuments = {
     documents: saved.map((document) => ({ kind: document.kind, path: document.path as string })),
@@ -125,11 +127,23 @@ export function useOpenDocuments() {
   const activeIdRef = useRef<string | null>(null)
   const excalidrawCacheRef = useRef(new Map<string, ExcalidrawDocumentCache>())
   const mermaidCacheRef = useRef(new Map<string, MermaidDocumentCache>())
+  /** An absent entry is idle; each tail includes the write and its baseline/path commit. */
+  const saveTailsRef = useRef(new Map<string, Promise<void>>())
 
   const [recoveryError, setRecoveryError] = useState('')
-  const trackingRecoveryRef = useRef(false)
+  const [sessionError, setSessionError] = useState('')
+  const recoveryPhaseRef = useRef<'restoring' | 'tracking' | 'discarded'>('restoring')
+  // These writes share an owner, but each failure is cleared only by its own success.
+  const persistSession = useCallback(() => {
+    try {
+      writeStoredOpenDocuments(documentsRef.current, activeIdRef.current)
+      setSessionError('')
+    } catch {
+      setSessionError('Open tabs could not be remembered. Save your open documents to files before closing the app.')
+    }
+  }, [])
   const persistRecovery = useCallback(() => {
-    if (!trackingRecoveryRef.current) return
+    if (recoveryPhaseRef.current !== 'tracking') return
     try {
       const entries: NewDocumentInput[] = []
       for (const document of documentsRef.current) {
@@ -153,20 +167,25 @@ export function useOpenDocuments() {
     }
   }, [])
   const startRecoveryTracking = useCallback(() => {
-    trackingRecoveryRef.current = true
+    recoveryPhaseRef.current = 'tracking'
     persistRecovery()
   }, [persistRecovery])
 
   const discardRecovery = useCallback(() => {
     try {
       window.localStorage.removeItem(RECOVERY_DOCUMENTS_KEY)
-      trackingRecoveryRef.current = false
+      recoveryPhaseRef.current = 'discarded'
       return true
     } catch {
       setRecoveryError('Unable to discard stored recovery. Close the affected tabs or retry exiting.')
       return false
     }
   }, [])
+
+  const retryPersistence = useCallback(() => {
+    persistSession()
+    persistRecovery()
+  }, [persistRecovery, persistSession])
 
   const commit = useCallback((next: OpenDocument[]) => {
     documentsRef.current = next
@@ -187,6 +206,21 @@ export function useOpenDocuments() {
     (id: string | null) => documentsRef.current.find((document) => document.id === id) ?? null,
     [],
   )
+
+  const queueDocumentSave: QueueDocumentSave = useCallback((id, save) => {
+    const previous = saveTailsRef.current.get(id) ?? Promise.resolve()
+    const next = previous.then(async () => {
+      const document = getDocument(id)
+      // Closing/discarding a tab also discards saves that have not started yet.
+      if (document) await save(document)
+    })
+    const tail = next.catch(() => {})
+    saveTailsRef.current.set(id, tail)
+    void tail.then(() => {
+      if (saveTailsRef.current.get(id) === tail) saveTailsRef.current.delete(id)
+    })
+    return next
+  }, [getDocument])
 
   const findByPath = useCallback(
     (path: string) => documentsRef.current.find((document) => document.path === path) ?? null,
@@ -355,8 +389,10 @@ export function useOpenDocuments() {
   )
 
   return {
-    recoveryError,
+    recoveryError: [recoveryError, sessionError].filter(Boolean).join(' '),
     reportRecoveryError: setRecoveryError,
+    persistSession,
+    retryPersistence,
     discardRecovery,
     startRecoveryTracking,
     documents,
@@ -366,6 +402,7 @@ export function useOpenDocuments() {
     getActiveDocument,
     getDocuments,
     getDocument,
+    queueDocumentSave,
     findByPath,
     openDocument,
     replaceDocument,

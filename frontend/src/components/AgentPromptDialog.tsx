@@ -14,6 +14,7 @@ import {
   type AgentPromptPreset,
 } from '../lib/agentPrompt'
 import { copyText } from '../lib/clipboard'
+import { readPreference, writePreference } from '../lib/preferences'
 import { api, errorMessage } from '../lib/tauri'
 import type { SymbolIndexApi } from '../hooks/useSymbolIndex'
 import type { ProjectItem } from '../types'
@@ -30,7 +31,7 @@ type AgentPromptDialogProps = {
 }
 
 function readStoredPreset(): AgentPromptPreset {
-  const raw = window.localStorage.getItem(PRESET_STORAGE_KEY)
+  const raw = readPreference(PRESET_STORAGE_KEY)
   return raw && isAgentPromptPreset(raw) ? raw : 'overview'
 }
 
@@ -80,7 +81,7 @@ function AgentPromptPanel({
   const projectPath = project.path
 
   useEffect(() => {
-    window.localStorage.setItem(PRESET_STORAGE_KEY, preset)
+    writePreference(PRESET_STORAGE_KEY, preset)
   }, [preset])
 
   useEffect(

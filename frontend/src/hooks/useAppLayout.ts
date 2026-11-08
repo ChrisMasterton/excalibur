@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SidebarPanel } from '../components/Sidebar'
 import type { DiagramKind } from '../types'
+import { readPreference, writePreference } from '../lib/preferences'
 
 const SIDEBAR_PANEL_KEY = 'excalibur.sidebar.panel'
 const SIDEBAR_WIDTH_KEY = 'excalibur.sidebar.width'
@@ -15,7 +16,7 @@ function clampSidebarWidth(width: number) {
 }
 
 function readStoredFlag(key: string, fallback: boolean) {
-  const raw = window.localStorage.getItem(key)
+  const raw = readPreference(key)
   return raw === null ? fallback : raw === 'true'
 }
 
@@ -24,10 +25,10 @@ export function useAppLayout() {
   const [workspace, setWorkspace] = useState<DiagramKind>('excalidraw')
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
   const [sidebarPanel, setSidebarPanel] = useState<SidebarPanel>(() =>
-    window.localStorage.getItem(SIDEBAR_PANEL_KEY) === 'projects' ? 'projects' : 'recent',
+    readPreference(SIDEBAR_PANEL_KEY) === 'projects' ? 'projects' : 'recent',
   )
   const [sidebarWidth, setSidebarWidthRaw] = useState(() => {
-    const stored = Number(window.localStorage.getItem(SIDEBAR_WIDTH_KEY))
+    const stored = Number(readPreference(SIDEBAR_WIDTH_KEY))
     return Number.isFinite(stored) && stored > 0 ? clampSidebarWidth(stored) : SIDEBAR_DEFAULT_WIDTH
   })
   const [isMermaidEditorCollapsed, setIsMermaidEditorCollapsed] = useState(() =>
@@ -41,11 +42,11 @@ export function useAppLayout() {
   }, [workspace])
 
   useEffect(() => {
-    window.localStorage.setItem(SIDEBAR_PANEL_KEY, sidebarPanel)
+    writePreference(SIDEBAR_PANEL_KEY, sidebarPanel)
   }, [sidebarPanel])
 
   useEffect(() => {
-    window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth))
+    writePreference(SIDEBAR_WIDTH_KEY, String(sidebarWidth))
   }, [sidebarWidth])
 
   const setSidebarWidth = useCallback((width: number) => {
@@ -53,7 +54,7 @@ export function useAppLayout() {
   }, [])
 
   useEffect(() => {
-    window.localStorage.setItem(MERMAID_EDITOR_COLLAPSED_KEY, String(isMermaidEditorCollapsed))
+    writePreference(MERMAID_EDITOR_COLLAPSED_KEY, String(isMermaidEditorCollapsed))
   }, [isMermaidEditorCollapsed])
 
   /** The workspace as of right now, for callbacks that must not close over stale state. */

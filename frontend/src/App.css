@@ -1319,6 +1319,16 @@
   font-size: 13px;
 }
 
+.mermaid-render-status {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 2;
+  color: var(--ink-soft);
+  font-size: 13px;
+  pointer-events: none;
+}
+
 .zoom-pan-viewport {
   position: relative;
   flex: 1;

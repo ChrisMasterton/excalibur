@@ -11,13 +11,14 @@ import {
   EMPTY_DIAGRAM,
   pinSvgToNaturalSize,
   renderDiagramToPngBytes,
+  type PinnedDiagram,
 } from '../lib/mermaidSvg'
 import { parseMermaidDiagramType } from '../lib/mermaidDiagramType'
 import { parseMermaidTitle, titleToFileStem } from '../lib/mermaidTitle'
 import { baseName, dirName, fileStem } from '../lib/paths'
 import { api, errorMessage } from '../lib/tauri'
 import type { DiagramKind, OpenDocument } from '../types'
-import type { DocumentPatch, MermaidDocumentCache } from './useOpenDocuments'
+import type { DocumentPatch, MermaidDocumentCache, QueueDocumentSave } from './useOpenDocuments'
 
 /** Which nodes of which tab a symbol lookup wants marked. */
 export type MermaidHighlightRequest = {
@@ -41,6 +42,7 @@ export type MermaidConversionRequest = {
 
 type UseMermaidDocumentOptions = {
   patchDocument: (id: string | null, patch: DocumentPatch) => void
+  queueDocumentSave: QueueDocumentSave
   readCache: (id: string) => MermaidDocumentCache | null
   writeCache: (id: string, cache: MermaidDocumentCache) => void
   refreshRecents: () => void
@@ -50,12 +52,19 @@ type UseMermaidDocumentOptions = {
 
 export type MermaidDocumentApi = ReturnType<typeof useMermaidDocument>
 
+type MermaidRenderState = { documentId: string | null; source: string } & (
+  | { status: 'empty' | 'rendering' }
+  | { status: 'ready'; diagram: PinnedDiagram }
+  | { status: 'error'; message: string }
+)
+
 /**
  * The one live Mermaid editor: its text and undo history, the rendered preview,
  * whether it differs from disk, and the Mermaid toolbar's actions.
  */
 export function useMermaidDocument({
   patchDocument,
+  queueDocumentSave,
   readCache,
   writeCache,
   refreshRecents,
@@ -74,20 +83,22 @@ export function useMermaidDocument({
   const text = history.text
   const title = useMemo(() => parseMermaidTitle(text), [text])
   const diagramType = useMemo(() => parseMermaidDiagramType(text), [text])
-  const [svg, setSvg] = useState('')
-  const [error, setError] = useState('')
+  const [documentId, setDocumentId] = useState<string | null>(null)
+  const [renderState, setRenderState] = useState<MermaidRenderState>({
+    documentId: null, source: INITIAL_MERMAID_TEXT, status: 'empty',
+  })
+  const renderSerialRef = useRef(0)
   const [isConverting, setIsConverting] = useState(false)
-  // The preview SVG at its natural pixel size: shared by the viewport and the PNG export.
-  const diagram = useMemo(() => (svg ? pinSvgToNaturalSize(svg) : EMPTY_DIAGRAM), [svg])
-  const diagramRef = useRef(diagram)
+  // A source/tab change invalidates the old result immediately, before its effect runs.
+  const renderIsCurrent = renderState.documentId === documentId && renderState.source === text
+  const diagram = renderIsCurrent && renderState.status === 'ready' ? renderState.diagram : EMPTY_DIAGRAM
+  const error = renderIsCurrent && renderState.status === 'error' ? renderState.message : ''
+  const isRendering = Boolean(documentId && text.replace(/^\uFEFF/, '').trim()) &&
+    (!renderIsCurrent || renderState.status === 'rendering')
   const previewRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<ZoomPanHandle | null>(null)
   /** A "Find in project" hit waiting for its document's SVG to be on screen. */
   const [highlight, setHighlight] = useState<MermaidHighlightRequest | null>(null)
-
-  useEffect(() => {
-    diagramRef.current = diagram
-  }, [diagram])
 
   const pathRef = useRef<string | null>(null)
   const persistedTextRef = useRef(INITIAL_MERMAID_TEXT)
@@ -139,21 +150,23 @@ export function useMermaidDocument({
 
   useEffect(() => {
     let isActive = true
+    const request = { documentId, source: text }
     const render = async () => {
+      const cleanedText = text.replace(/^\uFEFF/, '').trim()
+      if (!documentId || !cleanedText) {
+        setRenderState({ ...request, status: 'empty' })
+        return
+      }
+      setRenderState({ ...request, status: 'rendering' })
       try {
-        setError('')
-        const cleanedText = text.replace(/^\uFEFF/, '').trim()
-        if (!cleanedText) {
-          setSvg('')
-          return
-        }
-        const { svg: rendered } = await mermaid.render(`m-${Date.now()}`, cleanedText)
+        renderSerialRef.current += 1
+        const { svg } = await mermaid.render(`m-${Date.now()}-${renderSerialRef.current}`, cleanedText)
         if (isActive) {
-          setSvg(rendered)
+          setRenderState({ ...request, status: 'ready', diagram: pinSvgToNaturalSize(svg) })
         }
       } catch {
         if (isActive) {
-          setError('Unable to render diagram. Check syntax.')
+          setRenderState({ ...request, status: 'error', message: 'Unable to render diagram. Check syntax.' })
         }
       }
     }
@@ -161,7 +174,7 @@ export function useMermaidDocument({
     return () => {
       isActive = false
     }
-  }, [text])
+  }, [documentId, text])
 
   /** Copies whatever the editor holds back into its tab, before another tab takes over. */
   const captureIntoCache = useCallback(() => {
@@ -188,6 +201,7 @@ export function useMermaidDocument({
         viewport: null,
       }
       liveIdRef.current = document.id
+      setDocumentId(document.id)
       // A tab that has never been looked at goes back to auto-fitting, so one tab's
       // manual zoom cannot leak into the next. The re-fit lands with its own SVG.
       if (cache.viewport) {
@@ -210,6 +224,7 @@ export function useMermaidDocument({
   const releaseDocument = useCallback((id: string) => {
     if (liveIdRef.current === id) {
       liveIdRef.current = null
+      setDocumentId(null)
     }
   }, [])
 
@@ -224,8 +239,6 @@ export function useMermaidDocument({
     },
     [patchDocument, setDocument],
   )
-
-  const getLiveId = useCallback(() => liveIdRef.current, [])
 
   const handleTextChange = useCallback(
     (nextText: string) => {
@@ -281,36 +294,37 @@ export function useMermaidDocument({
   const handleSave = useCallback(async () => {
     const documentId = liveIdRef.current
     if (!documentId) return
-    const nextName = name.trim()
-    try {
-      const response = await api.saveMermaidFile({
-        path,
-        name: nextName || undefined,
-        contents: text,
-      })
-      // Completion belongs to the tab and source captured before the native call.
-      captureIntoCache()
-      const cache = readCache(documentId)
-      if (cache) {
-        writeCache(documentId, { ...cache, persistedText: text })
-        const stillDirty = cache.history.text !== text
-        patchDocument(documentId, { dirty: stillDirty })
-        relocateDocument(documentId, response.path)
-        if (liveIdRef.current === documentId) {
-          persistedTextRef.current = text
-          updateDirtyState(historyRef.current.text)
-          setMessage(`Saved ${baseName(response.path)}.${stillDirty ? ' Newer changes remain unsaved.' : ''}`)
-          if (!stillDirty) showSaveFeedback('mermaid')
+    return queueDocumentSave(documentId, async (document) => {
+      try {
+        const response = await api.saveMermaidFile({
+          path: document.path,
+          name: document.name.trim() || undefined,
+          contents: text,
+        })
+        // Completion belongs to the tab and source captured before the native call.
+        captureIntoCache()
+        const cache = readCache(documentId)
+        if (cache) {
+          writeCache(documentId, { ...cache, persistedText: text })
+          const stillDirty = cache.history.text !== text
+          patchDocument(documentId, { dirty: stillDirty })
+          relocateDocument(documentId, response.path)
+          if (liveIdRef.current === documentId) {
+            persistedTextRef.current = text
+            updateDirtyState(historyRef.current.text)
+            setMessage(`Saved ${baseName(response.path)}.${stillDirty ? ' Newer changes remain unsaved.' : ''}`)
+            if (!stillDirty) showSaveFeedback('mermaid')
+          }
+        }
+        refreshRecents()
+        refreshProjectFiles()
+      } catch (error_) {
+        if (liveIdRef.current === documentId && errorMessage(error_, '') !== 'Save cancelled') {
+          setMessage(errorMessage(error_, 'Unable to save Mermaid file.'))
         }
       }
-      refreshRecents()
-      refreshProjectFiles()
-    } catch (error_) {
-      if (liveIdRef.current === documentId && errorMessage(error_, '') !== 'Save cancelled') {
-        setMessage(errorMessage(error_, 'Unable to save Mermaid file.'))
-      }
-    }
-  }, [captureIntoCache, name, patchDocument, path, readCache, refreshProjectFiles, refreshRecents, relocateDocument, showSaveFeedback, text, updateDirtyState, writeCache])
+    })
+  }, [captureIntoCache, patchDocument, queueDocumentSave, readCache, refreshProjectFiles, refreshRecents, relocateDocument, showSaveFeedback, text, updateDirtyState, writeCache])
 
   const handleRename = useCallback(
     async (nextName: string) => {
@@ -393,23 +407,24 @@ export function useMermaidDocument({
   }, [diagram, highlight])
 
   const handleExportPng = useCallback(async () => {
-    const current = diagramRef.current
-    if (!current.markup || error) {
-      setMessage(error ? 'Fix Mermaid syntax before exporting.' : 'Nothing to export yet.')
+    if (!renderIsCurrent || renderState.status !== 'ready' || renderState.documentId !== liveIdRef.current) {
+      setMessage(error ? 'Fix Mermaid syntax before exporting.' : isRendering ? 'Wait for the current diagram to finish rendering.' : 'Nothing to export yet.')
       return
     }
+    const current = renderState.diagram
+    const exportingDocumentId = renderState.documentId
     try {
       const contents = await renderDiagramToPngBytes(current, DIAGRAM_PAPER_BACKGROUND)
       const suggestedName = name.trim() || (title ? titleToFileStem(title) : '') || 'diagram'
       const response = await api.savePngFile({ name: suggestedName, contents })
-      setMessage(`Exported ${baseName(response.path)}.`)
+      if (liveIdRef.current === exportingDocumentId) setMessage(`Exported ${baseName(response.path)}.`)
     } catch (error_) {
-      if (errorMessage(error_, '') !== 'Save cancelled') {
+      if (liveIdRef.current === exportingDocumentId && errorMessage(error_, '') !== 'Save cancelled') {
         console.error('[excalibur] save_png_file failed', error_)
         setMessage(errorMessage(error_, 'Unable to export PNG.'))
       }
     }
-  }, [error, name, title])
+  }, [error, isRendering, name, renderIsCurrent, renderState, title])
 
   /**
    * Checks the source can be converted and works out how the resulting drawing
@@ -443,6 +458,7 @@ export function useMermaidDocument({
     diagramType,
     diagram,
     error,
+    isRendering,
     isConverting,
     previewRef,
     viewportRef,
@@ -452,7 +468,6 @@ export function useMermaidDocument({
     resolveSymbolAt,
     setMessage,
     setConverting: setIsConverting,
-    getLiveId,
     captureIntoCache,
     loadDocument,
     releaseDocument,

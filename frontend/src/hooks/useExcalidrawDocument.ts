@@ -21,7 +21,7 @@ import type {
   ExcalidrawViewport,
   OpenDocument,
 } from '../types'
-import type { DocumentPatch, ExcalidrawDocumentCache } from './useOpenDocuments'
+import type { DocumentPatch, ExcalidrawDocumentCache, QueueDocumentSave } from './useOpenDocuments'
 
 type ApplyExcalidrawContentsRequest = {
   /** Tab the canvas will be holding once these contents are applied. */
@@ -49,6 +49,7 @@ type UseExcalidrawDocumentOptions = {
   isSidebarCollapsed: boolean
   setWorkspace: (kind: DiagramKind) => void
   patchDocument: (id: string | null, patch: DocumentPatch) => void
+  queueDocumentSave: QueueDocumentSave
   readCache: (id: string) => ExcalidrawDocumentCache | null
   writeCache: (id: string, cache: ExcalidrawDocumentCache) => void
   refreshRecents: () => void
@@ -102,6 +103,7 @@ export function useExcalidrawDocument({
   isSidebarCollapsed,
   setWorkspace,
   patchDocument,
+  queueDocumentSave,
   readCache,
   writeCache,
   refreshRecents,
@@ -435,8 +437,6 @@ export function useExcalidrawDocument({
     [patchDocument, setCurrentAutosave, setDocument],
   )
 
-  const getLiveId = useCallback(() => liveIdRef.current, [])
-
   /**
    * Selects the given elements, and zooms to them when `focus` is asked for.
    * Applied once the canvas is visible and sized, so it survives being called
@@ -549,42 +549,45 @@ export function useExcalidrawDocument({
       excalidrawApi.getFiles(),
       'local',
     )
-    try {
-      const response = await api.saveExcalidrawFile({
-        path: pathRef.current,
-        name: nameRef.current.trim() || undefined,
-        directory: saveDirectoryRef.current,
-        contents: serialized,
-      })
-      const snapshot = { contents: serialized, hasContent }
-      // Only advance the saved baseline. The live scene may already contain newer edits.
-      captureIntoCache()
-      const cache = readCache(documentId)
-      if (cache) {
-        writeCache(documentId, { ...cache, persistedScene: snapshot, saveDirectory: null })
-        const stillDirty = cache.scene?.contents !== serialized
-        patchDocument(documentId, { dirty: stillDirty })
-        relocateDocument(documentId, response.path)
-        if (liveIdRef.current === documentId) {
-          saveDirectoryRef.current = null
-          persistedRef.current = snapshot
-          updateDirtyState(sceneSnapshotRef.current)
-          setMessage(`Saved ${baseName(response.path)}.${stillDirty ? ' Newer changes remain unsaved.' : ''}`)
-          if (!stillDirty) showSaveFeedback('excalidraw')
+    return queueDocumentSave(documentId, async (document) => {
+      try {
+        const response = await api.saveExcalidrawFile({
+          path: document.path,
+          name: document.name.trim() || undefined,
+          directory: readCache(documentId)?.saveDirectory ?? null,
+          contents: serialized,
+        })
+        const snapshot = { contents: serialized, hasContent }
+        // Only advance the saved baseline. The live scene may already contain newer edits.
+        captureIntoCache()
+        const cache = readCache(documentId)
+        if (cache) {
+          writeCache(documentId, { ...cache, persistedScene: snapshot, saveDirectory: null })
+          const stillDirty = cache.scene?.contents !== serialized
+          patchDocument(documentId, { dirty: stillDirty })
+          relocateDocument(documentId, response.path)
+          if (liveIdRef.current === documentId) {
+            saveDirectoryRef.current = null
+            persistedRef.current = snapshot
+            updateDirtyState(sceneSnapshotRef.current)
+            setMessage(`Saved ${baseName(response.path)}.${stillDirty ? ' Newer changes remain unsaved.' : ''}`)
+            if (!stillDirty) showSaveFeedback('excalidraw')
+          }
+        }
+        refreshRecents()
+        refreshProjectFiles()
+      } catch (error) {
+        if (liveIdRef.current === documentId && errorMessage(error, '') !== 'Save cancelled') {
+          console.error('[excalibur] save_excalidraw_file failed', error)
+          setMessage(errorMessage(error, 'Unable to save drawing.'))
         }
       }
-      refreshRecents()
-      refreshProjectFiles()
-    } catch (error) {
-      if (liveIdRef.current === documentId && errorMessage(error, '') !== 'Save cancelled') {
-        console.error('[excalibur] save_excalidraw_file failed', error)
-        setMessage(errorMessage(error, 'Unable to save drawing.'))
-      }
-    }
+    })
   }, [
     excalidrawApi,
     captureIntoCache,
     patchDocument,
+    queueDocumentSave,
     readCache,
     refreshProjectFiles,
     refreshRecents,
@@ -683,7 +686,6 @@ export function useExcalidrawDocument({
     isRefittingText,
     recoverableAutosave,
     setMessage,
-    getLiveId,
     captureIntoCache,
     loadDocument,
     releaseDocument,

@@ -3,7 +3,6 @@ import {
   documentDisplayName,
   readStoredOpenDocuments,
   readRecoveryDocuments,
-  writeStoredOpenDocuments,
   type DocumentPatch,
   type NewDocumentInput,
 } from './useOpenDocuments'
@@ -41,6 +40,7 @@ type UseDocumentTabsOptions = {
   patchDocument: (id: string | null, patch: DocumentPatch) => void
   closeDocuments: (ids: string[]) => OpenDocument | null
   reportRecoveryError: (message: string) => void
+  persistSession: () => void
   discardRecovery: () => boolean
   startRecoveryTracking: () => void
   setActiveId: (id: string | null) => void
@@ -72,6 +72,7 @@ export function useDocumentTabs({
   setActiveId,
   startRecoveryTracking,
   reportRecoveryError,
+  persistSession,
   discardRecovery,
 }: UseDocumentTabsOptions) {
   const lastActiveByKindRef = useRef<Record<DiagramKind, string | null>>({ excalidraw: null, mermaid: null })
@@ -408,8 +409,8 @@ export function useDocumentTabs({
     if (!hasRestoredDocumentsRef.current) {
       return
     }
-    writeStoredOpenDocuments(documents, activeId)
-  }, [activeId, documents])
+    persistSession()
+  }, [activeId, documents, persistSession])
 
   const activeDocument = documents.find((document) => document.id === activeId) ?? null
   /** Edit/view belongs to the tab, so cycling tabs never changes anyone's mode. */

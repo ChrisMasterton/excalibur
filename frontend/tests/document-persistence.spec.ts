@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
-import { enterEditMode, getMockState, installTauriMock, openProjectFile, seedBackend } from './support'
+import { enterEditMode, getMockState, installTauriMock, openProjectFile, seedBackend, setDocumentName } from './support'
 
 const drawing = readFileSync(new URL('./fixtures/symbol-walk-sketch.excalidraw', import.meta.url), 'utf8')
 const source = 'flowchart TD\n  A[Original] --> B[Saved]'
@@ -88,6 +88,71 @@ for (const kind of ['mermaid', 'excalidraw'] as const) {
       if (kind === 'mermaid') expect(saved).toBe(edited)
       else expect(JSON.parse(saved).elements.filter((element: { isDeleted?: boolean }) => !element.isDeleted)).toHaveLength(0)
     })
+
+    test('repeated saves write revisions in request order', async ({ page }) => {
+      await page.evaluate((command) => {
+        const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__
+        const invoke = internals.invoke
+        let first = true
+        internals.invoke = async (cmd, args) => {
+          if (cmd === command && first) {
+            first = false
+            await new Promise<void>(resolve => { window.__PLAYWRIGHT_RELEASE_COMMAND__ = () => resolve() })
+          }
+          return invoke(cmd, args)
+        }
+      }, `save_${kind}_file`)
+      await save(page).click()
+      await expect.poll(() => page.evaluate(() => Boolean(window.__PLAYWRIGHT_RELEASE_COMMAND__))).toBe(true)
+      await editContents(page, kind)
+      await save(page).click()
+      const completedWhileFirstPending = (await getMockState(page)).invocations.filter(call => call.cmd === `save_${kind}_file`).length
+      await page.evaluate(() => window.__PLAYWRIGHT_RELEASE_COMMAND__?.())
+      await expect.poll(async () => (await getMockState(page)).invocations.filter(call => call.cmd === `save_${kind}_file`).length).toBe(2)
+      expect(completedWhileFirstPending).toBe(0)
+      await expect(page.getByRole('tab', { name: 'one', exact: true }).locator('.dirty-dot')).toHaveCount(0)
+      const saved = (await getMockState(page)).savedFiles[one]
+      if (kind === 'mermaid') expect(saved).toBe(edited)
+      else expect(JSON.parse(saved).elements.filter((element: { isDeleted?: boolean }) => !element.isDeleted)).toHaveLength(0)
+    })
+
+    test('a queued save proceeds after the preceding write fails', async ({ page }) => {
+      const held = await holdCommand(page, `save_${kind}_file`)
+      await save(page).click()
+      await held.started()
+      await editContents(page, kind)
+      await save(page).click()
+      await held.release('Disk is full')
+      await expect.poll(async () => (await getMockState(page)).savedFiles[one]).toBeTruthy()
+      await expect(page.getByRole('tab', { name: 'one', exact: true }).locator('.dirty-dot')).toHaveCount(0)
+      const saved = (await getMockState(page)).savedFiles[one]
+      if (kind === 'mermaid') expect(saved).toBe(edited)
+      else expect(JSON.parse(saved).elements).toHaveLength(0)
+    })
+
+    if (kind === 'mermaid') {
+      test('a queued first save reuses the chosen path instead of opening another save dialog', async ({ page }) => {
+        await page.getByRole('button', { name: 'Close one', exact: true }).click()
+        await setDocumentName(page, 'Mermaid', 'fresh')
+        await page.evaluate(() => {
+          const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args: { request?: { path: string | null } }) => Promise<unknown> } }).__TAURI_INTERNALS__
+          const invoke = internals.invoke
+          internals.invoke = (cmd, args) => {
+            if (cmd === 'save_mermaid_file') window.__PLAYWRIGHT_TAURI_MOCK__!.invocations.push({ cmd: 'test_save_path', args: { path: args.request!.path } })
+            return invoke(cmd, args)
+          }
+        })
+        const held = await holdCommand(page, 'save_mermaid_file')
+        await save(page).click()
+        await held.started()
+        await page.getByRole('textbox', { name: 'Mermaid source' }).fill(edited)
+        await save(page).click()
+        await held.release()
+        await expect.poll(async () => (await getMockState(page)).savedFiles['/mock/fresh.mmd']).toBe(edited)
+        const paths = (await getMockState(page)).invocations.filter(call => call.cmd === 'test_save_path').map(call => call.args.path)
+        expect(paths).toEqual([null, '/mock/fresh.mmd'])
+      })
+    }
 
     test('a delayed rename stays with its original tab', async ({ page }) => {
       const held = await holdCommand(page, 'rename_file')

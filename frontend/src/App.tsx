@@ -45,6 +45,8 @@ function App() {
   const {
     recoveryError,
     reportRecoveryError,
+    persistSession,
+    retryPersistence,
     discardRecovery,
     startRecoveryTracking,
     documents,
@@ -54,6 +56,7 @@ function App() {
     getActiveDocument,
     getDocuments,
     getDocument,
+    queueDocumentSave,
     findByPath,
     openDocument,
     replaceDocument,
@@ -73,6 +76,7 @@ function App() {
     isSidebarCollapsed: layout.isSidebarCollapsed,
     setWorkspace: layout.setWorkspace,
     patchDocument,
+    queueDocumentSave,
     readCache: readExcalidrawCache,
     writeCache: writeExcalidrawCache,
     refreshRecents: sidebar.refreshRecents,
@@ -82,6 +86,7 @@ function App() {
 
   const mermaid = useMermaidDocument({
     patchDocument,
+    queueDocumentSave,
     readCache: readMermaidCache,
     writeCache: writeMermaidCache,
     refreshRecents: sidebar.refreshRecents,
@@ -127,6 +132,7 @@ function App() {
     notify,
     refreshRecents: sidebar.refreshRecents,
     reportRecoveryError,
+    persistSession,
     discardRecovery,
     startRecoveryTracking,
     documents,
@@ -225,7 +231,7 @@ function App() {
       className={`app-shell ${layout.isSidebarCollapsed ? 'sidebar-collapsed' : ''}`}
       style={{ '--sidebar-width': `${layout.sidebarWidth}px` } as CSSProperties}
     >
-      {(nativeError || recoveryError || sidebar.error) && <div className="app-alert" role="alert">{[nativeError, recoveryError, sidebar.error].filter(Boolean).join(" ")} {sidebar.error && <button onClick={() => { void sidebar.refreshRecents(); void sidebar.refreshProjects() }}>Retry loading files</button>}{nativeError && <button onClick={() => setNativeError('')}>Dismiss</button>}</div>}
+      {(nativeError || recoveryError || sidebar.error) && <div className="app-alert" role="alert">{[nativeError, recoveryError, sidebar.error].filter(Boolean).join(" ")} {recoveryError && <button onClick={() => { tabs.snapshotLiveDocuments(); retryPersistence() }}>Retry storage</button>}{sidebar.error && <button onClick={() => { void sidebar.refreshRecents(); void sidebar.refreshProjects() }}>Retry loading files</button>}{nativeError && <button onClick={() => setNativeError('')}>Dismiss</button>}</div>}
       <Sidebar
         collapsed={layout.isSidebarCollapsed}
         onCollapsedChange={layout.setIsSidebarCollapsed}
@@ -328,6 +334,7 @@ function App() {
             text={mermaid.text}
             diagram={mermaid.diagram}
             error={mermaid.error}
+            isRendering={mermaid.isRendering}
             previewRef={mermaid.previewRef}
             viewportRef={mermaid.viewportRef}
             onRename={mermaid.handleRename}

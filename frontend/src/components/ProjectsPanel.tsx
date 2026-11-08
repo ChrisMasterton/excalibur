@@ -10,6 +10,7 @@ import { IconButton } from './IconButton'
 import { SymbolSearch } from './SymbolSearch'
 import { buildMoveToProjectItems, diagramIcon } from '../lib/menus'
 import { isPathInDirectory } from '../lib/paths'
+import { readPreference, writePreference } from '../lib/preferences'
 
 const EXPANDED_STORAGE_KEY = 'excalibur.projects.expanded'
 
@@ -84,7 +85,7 @@ type ProjectsPanelProps = {
 
 function readExpanded(): string[] {
   try {
-    const raw = window.localStorage.getItem(EXPANDED_STORAGE_KEY)
+    const raw = readPreference(EXPANDED_STORAGE_KEY)
     return raw ? (JSON.parse(raw) as string[]) : []
   } catch {
     return []
@@ -118,7 +119,7 @@ export function ProjectsPanel({
   const menu = useContextMenu()
 
   useEffect(() => {
-    window.localStorage.setItem(EXPANDED_STORAGE_KEY, JSON.stringify(expanded))
+    writePreference(EXPANDED_STORAGE_KEY, JSON.stringify(expanded))
   }, [expanded])
 
   const loadFiles = useCallback(async (path: string) => {

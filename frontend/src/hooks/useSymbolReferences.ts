@@ -59,6 +59,8 @@ export function useSymbolReferences({
 }: UseSymbolReferencesOptions) {
   const [reference, setReference] = useState<ActiveSymbol | null>(null)
   const tokenRef = useRef(0)
+  /** Escape suppresses this pick's marks on this tab until another pick/selection/activation. */
+  const clearedHighlightRef = useRef<{ documentId: string; token: number } | null>(null)
 
   const { ensureIndex, findProject, documentsForSymbol, status } = symbolIndex
   const { resolveSymbolAt: resolveExcalidrawSymbol, hasHighlight: hasExcalidrawHighlight } = excalidraw
@@ -68,6 +70,7 @@ export function useSymbolReferences({
 
   /** The walk ends here: the panel goes, and so do the marks in every document. */
   const close = useCallback(() => {
+    clearedHighlightRef.current = null
     setReference(null)
     clearHighlight()
   }, [clearHighlight])
@@ -80,6 +83,7 @@ export function useSymbolReferences({
       }
       ensureIndex()
       tokenRef.current += 1
+      clearedHighlightRef.current = null
       setReference({
         symbol,
         projectPath: findProject(activePath)?.path ?? null,
@@ -131,7 +135,7 @@ export function useSymbolReferences({
 
   /** Path of a document chosen deliberately, so its marks are worth panning to. */
   const focusPathRef = useRef<string | null>(null)
-  /** The (document, symbol) pair whose marks are already on screen. */
+  /** The document, symbol, and indexed locators whose marks have already been applied. */
   const appliedRef = useRef<string | null>(null)
 
   /**
@@ -143,13 +147,20 @@ export function useSymbolReferences({
       appliedRef.current = null
       return
     }
-    const signature = `${activeDocument.id}|${reference.token}|${activeHit ? 'hit' : 'miss'}`
+    const cleared = clearedHighlightRef.current
+    if (cleared && (cleared.documentId !== activeDocument.id || cleared.token !== reference.token)) {
+      clearedHighlightRef.current = null
+    }
+    const locators = activeHit
+      ? JSON.stringify(activeHit.entries.map(entry => ({ display: entry.display, locators: entry.locators })))
+      : 'miss'
+    const signature = `${activeDocument.id}|${reference.token}|${locators}`
     if (appliedRef.current === signature) {
       return
     }
     appliedRef.current = signature
     clearHighlight()
-    if (!activeHit) {
+    if (!activeHit || clearedHighlightRef.current) {
       return
     }
     const focus = focusPathRef.current === activeDocument.path
@@ -164,6 +175,7 @@ export function useSymbolReferences({
    */
   const select = useCallback(
     (hit: SymbolDocumentHit) => {
+      clearedHighlightRef.current = null
       const wasActive = activeDocument?.path === hit.doc.path
       focusPathRef.current = hit.doc.path
       void openSymbolDocument(hit).then((document) => {
@@ -196,11 +208,14 @@ export function useSymbolReferences({
    */
   const handleEscape = useCallback(() => {
     if (hasExcalidrawHighlight || hasMermaidHighlight) {
+      if (reference && activeDocument) {
+        clearedHighlightRef.current = { documentId: activeDocument.id, token: reference.token }
+      }
       clearHighlight()
       return
     }
     close()
-  }, [clearHighlight, close, hasExcalidrawHighlight, hasMermaidHighlight])
+  }, [activeDocument, clearHighlight, close, hasExcalidrawHighlight, hasMermaidHighlight, reference])
 
   return {
     symbol: reference?.symbol ?? null,

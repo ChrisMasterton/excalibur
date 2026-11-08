@@ -27,6 +27,7 @@ type MermaidWorkspaceProps = {
   /** The rendered preview SVG, pinned to its natural size by `useMermaidDocument`. */
   diagram: PinnedDiagram
   error: string
+  isRendering: boolean
   /** Wraps the rendered SVG so the highlight pass can query it. */
   previewRef: RefObject<HTMLDivElement | null>
   viewportRef: RefObject<ZoomPanHandle | null>
@@ -78,6 +79,7 @@ export function MermaidWorkspace({
   text,
   diagram,
   error,
+  isRendering,
   previewRef,
   viewportRef,
   onRename,
@@ -156,8 +158,9 @@ export function MermaidWorkspace({
             onKeyDown={onKeyDown}
           />
         </div>
-        <div className="mermaid-preview" onPointerDownCapture={onPreviewPointerDown}>
+        <div className="mermaid-preview" aria-busy={isRendering} onPointerDownCapture={onPreviewPointerDown}>
           {error ? <div className="error">{error}</div> : null}
+          {isRendering ? <div className="mermaid-render-status" role="status">Rendering diagram…</div> : null}
           <ZoomPanViewport
             ref={viewportRef}
             contentKey={contentKey}
