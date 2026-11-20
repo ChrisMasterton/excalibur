@@ -77,7 +77,7 @@ On parse or render failures, the command exits nonzero and writes JSON diagnosti
 - **Export PNG** is available in both toolbars. Excalidraw opens its own export dialog; Mermaid rasterises the preview at 2x on the cream paper background and saves it through a native dialog.
 - Mermaid files can carry a display title in YAML frontmatter (`---\ntitle: Auth flow\n---`). It shows beside the file name in the toolbar, becomes the display name in Recent/Projects, and seeds the drawing name when converting an unnamed diagram.
 - **Each tab keeps its own viewport**: the scroll position and zoom you left a diagram at come back when you return to its tab, on the Excalidraw canvas and in the Mermaid preview alike. A tab you have not looked at yet still opens at its usual default.
-- **Recovery**: unsaved Mermaid and Excalidraw contents are retained per tab, including untitled drawings and empty scenes, and restored after a reload or unexpected exit. Saving removes the saved recovery entry; closing a dirty tab or confirming exit without saving discards it. Recovery storage failures show an alert so you can save to files. Undo history does not survive a relaunch.
+- **Recovery**: unsaved Mermaid and Excalidraw contents are retained per tab, including untitled drawings and empty scenes, and restored after a reload or unexpected exit. Saving removes the saved recovery entry; closing a dirty tab or confirming exit without saving discards it. Recovery storage failures show an alert so you can save to files. Undo history belongs to the drawing on the canvas: opening a file is never an undoable step, and the history is cleared when another Excalidraw tab takes over the canvas or the app relaunches.
 - **Editing / Viewing** is a per-tab mode, shown as a labelled toggle at the left of both toolbars (`Cmd/Ctrl+Shift+E`). Anything opened from disk - Recent, a project file, `Open…`, a drop, a double-clicked file, *Open all diagrams*, or last session's tabs - starts in **Viewing**: the slim toolbar keeps the mode toggle, Fit to window, Open, and Export PNG, the file name is read-only, the Mermaid code pane is closed (your own Hide-code preference comes back with edit mode), and the canvas is handed to Excalidraw read-only. *New drawing*, *Convert to Excalidraw*, and a recovered backup start in **Editing**. Switching modes never discards anything, and each tab keeps its own.
 - **Click a symbol for its references**: clicking a node in the Mermaid preview (either mode), or a labelled element on the Excalidraw canvas while viewing, opens a panel on the right listing every diagram in the same project that mentions that symbol. Click an entry to activate that document, zoomed to its match - the panel stays open so you can flip through them. Escape clears the highlight first and closes the panel second; ✕ closes it outright. Clicking empty space does nothing, and a document that belongs to no registered project says so instead of listing anything.
 - **The symbol you picked follows you**: while the panel is open that symbol is *active*, and it is marked wherever you go - a tab click, `Ctrl+Tab`, `Cmd/Ctrl+1`…9, a file in the sidebar. Diagrams that never mention it simply show nothing. Switching tabs only marks; it never moves the diagram, so each tab stays exactly where you left it (choosing a document in the panel is the one act that zooms to a match). Picking another symbol replaces the active one everywhere, and closing the panel clears the marks from every document you walked through.
@@ -100,9 +100,45 @@ Project metadata is an extensible JSON object. Diagram paths are relative to the
 }
 ```
 
+## AI Assistant
+
+The **Assistant** button in the Excalidraw toolbar opens a chat panel beside the canvas. Describe a diagram, or a change to the one you have, and it is drawn for you:
+
+> A landing page that links to a sign-in page, then after sign-in to the dashboard home
+
+The button is shown while a drawing is in **Editing** mode, and the panel remembers whether you left it open.
+
+### Setup
+
+The assistant uses [OpenRouter](https://openrouter.ai), so one key reaches every model it offers. Open Settings (`Cmd/Ctrl+,`) and, under **AI Assistant**:
+
+- Paste an **OpenRouter API key**. It is stored in the operating system's keychain (Keychain on macOS, Credential Manager on Windows, the Secret Service on Linux), never in `settings.json`, and is not shown again after saving.
+- Optionally change the **Model**. The default is `openai/gpt-6-luna`. Any OpenRouter model id can be entered, for example `anthropic/claude-sonnet-5.5`; the model has to support tool calling.
+
+### What it can do
+
+- **Add nodes** as rectangles (pages, steps, things), diamonds (decisions), or ellipses (starts, ends, states), **rename** them, and **remove** them.
+- **Link nodes** with arrows, with or without a label on the arrow, and remove links.
+- **Rearrange** the whole diagram left-to-right or top-to-bottom when you ask for it.
+- **Work on what is already there**: labelled shapes and the arrows between them are read from the canvas, including ones you drew by hand, so "add a password reset page after sign-in" or "rename Dashboard to Home" refers to your existing drawing.
+
+The model never chooses coordinates. A diagram on an empty canvas is laid out automatically and fitted to the window; later additions are placed next to the nodes they connect to, and nothing that was already on the canvas moves unless you ask for a rearrange. Arrows are bound to their shapes, so everything stays connected when you drag it afterwards.
+
+### Working with it
+
+- Each request is **one undo step**, however many shapes it added: `Cmd/Ctrl+Z` takes the whole change back.
+- The panel lists each change as it lands. **Stop** ends a request; what was drawn up to that point stays on the canvas.
+- Every tab has **its own conversation**, and follow-ups build on it. **New chat** starts over without touching the drawing. Conversations are not saved: closing the tab or the app ends them.
+- Switching to another tab, or to Viewing, stops a request in progress.
+- Changing the model in Settings starts a fresh conversation, since one model's history is never sent to another.
+
+### What is sent
+
+Requests go straight from the app to OpenRouter over HTTPS; there is no Excalibur server in between. A request carries your messages and a text description of the diagram: each node's label and shape and which nodes are connected. Positions, images, file names, and paths are not sent. Each conversation also sends a random session id, which lets OpenRouter keep the conversation on one provider so its prompt cache is reused; it identifies nothing else. No app attribution headers are sent. What OpenRouter and the model's provider retain is governed by your OpenRouter account's privacy settings.
+
 ## Settings
 
-The gear button in the sidebar (or `Cmd/Ctrl+,`) opens global settings: Mermaid preview zoom speed, scroll-wheel behaviour (pan vs zoom), whether *Fit to window* may enlarge small diagrams, editor font size, how many recent files to keep, and project scan depth. They are stored in `settings.json` in the app data folder, so every Excalibur window and instance shares them.
+The gear button in the sidebar (or `Cmd/Ctrl+,`) opens global settings: Mermaid preview zoom speed, scroll-wheel behaviour (pan vs zoom), whether *Fit to window* may enlarge small diagrams, editor font size, how many recent files to keep, project scan depth, and the assistant's model. They are stored in `settings.json` in the app data folder, so every Excalibur window and instance shares them. The assistant's API key is the one exception: it lives in the operating system's keychain (see [AI Assistant](#ai-assistant)).
 
 ## Coding Agent Prompt
 
@@ -118,10 +154,11 @@ Excalibur registers as the handler for `.excalidraw` files, so you can double-cl
 
 ```
 frontend/       React + Vite frontend (Excalidraw, Mermaid)
-  src/components/   Sidebar, toolbar, workspaces, references panel, symbol board, zoom/pan viewport
-  src/hooks/        Document tabs and modes, the Excalidraw/Mermaid engines, the symbol index
+  src/components/   Sidebar, toolbar, workspaces, references panel, assistant panel, symbol board, zoom/pan viewport
+  src/hooks/        Document tabs and modes, the Excalidraw/Mermaid engines, the symbol index, the assistant's conversations
   src/lib/          Tauri command wrappers, Mermaid conversion, symbol extraction + picking, board thumbnails, text refit
-src-tauri/      Tauri 2 backend (Rust): file dialogs, recents, projects (projects.json)
+  src/lib/assistant/  Diagram engine (tools, layout), OpenRouter adapter, turn loop
+src-tauri/      Tauri 2 backend (Rust): file dialogs, recents, projects (projects.json), keychain access for the assistant's key
 install.sh      Build & install script
 run.sh          Launch a release build
 install.ps1     Windows build & install script
