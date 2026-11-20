@@ -1,6 +1,7 @@
 import type { SymbolDocumentHit } from '../lib/symbolIndex'
 import { symbolKindHint } from '../lib/symbols'
 import type { PickedSymbol } from '../lib/symbolPick'
+import { DockedPanel } from './DockedPanel'
 import { IconButton } from './IconButton'
 import { SymbolHitList } from './SymbolHitList'
 
@@ -40,25 +41,17 @@ export function ReferencesPanel({
   }
 
   return (
-    <aside className="references-panel" aria-label="References">
-      <header className="references-head">
-        <div className="references-titles">
-          <span className="references-name">{symbol.display}</span>
-          <span className="references-hint">
-            {symbolKindHint(symbol.kind, symbol.owner)}
-            {projectName ? ` · ${projectName}` : ''}
-          </span>
-        </div>
-        <IconButton
-          icon="grid"
-          label="Board"
-          size="sm"
-          disabled={!documents.length}
-          onClick={onOpenBoard}
-        />
-        <IconButton icon="x" label="Close references" size="sm" onClick={onClose} />
-      </header>
-
+    <DockedPanel
+      label="References"
+      className="references-panel"
+      title={symbol.display}
+      subtitle={`${symbolKindHint(symbol.kind, symbol.owner)}${projectName ? ` · ${projectName}` : ''}`}
+      actions={
+        <IconButton icon="grid" label="Board" size="sm" disabled={!documents.length} onClick={onOpenBoard} />
+      }
+      closeLabel="Close references"
+      onClose={onClose}
+    >
       <div className="references-body">
         {!inProject ? (
           <p className="references-note">
@@ -80,6 +73,6 @@ export function ReferencesPanel({
           <p className="references-note">No other diagram in this project mentions {symbol.display}.</p>
         )}
       </div>
-    </aside>
+    </DockedPanel>
   )
 }

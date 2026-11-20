@@ -20,9 +20,12 @@ type ExcalidrawWorkspaceProps = {
   saveFeedback: boolean
   isRefitting: boolean
   apiReady: boolean
+  /** Whether the assistant panel is open; the toggle only exists while editing. */
+  assistantOpen: boolean
   canvasFrameRef: RefObject<HTMLDivElement | null>
   onRename: (name: string) => Promise<void>
   onToggleMode: () => void
+  onToggleAssistant: () => void
   /** A click (not a pan) on the canvas while viewing, for the references lookup. */
   onCanvasClick: (clientX: number, clientY: number) => void
   onNew: () => void
@@ -57,9 +60,11 @@ export function ExcalidrawWorkspace({
   saveFeedback,
   isRefitting,
   apiReady,
+  assistantOpen,
   canvasFrameRef,
   onRename,
   onToggleMode,
+  onToggleAssistant,
   onCanvasClick,
   onNew,
   onOpen,
@@ -132,6 +137,22 @@ export function ExcalidrawWorkspace({
         {hasRecovery ? (
           <IconButton icon="history" label="Recover backup" className="recover" onClick={onRecover} />
         ) : null}
+        {isViewing ? null : (
+          <>
+            <span className="toolbar-divider" />
+            <IconButton
+              icon="assistant"
+              label="Assistant"
+              title={assistantOpen ? 'Assistant — hide the panel' : 'Assistant — show the panel'}
+              showLabel
+              active={assistantOpen}
+              // A toggle says it is off too, not only when it is on.
+              aria-pressed={assistantOpen}
+              disabled={!apiReady}
+              onClick={onToggleAssistant}
+            />
+          </>
+        )}
       </DocumentToolbar>
       <div
         ref={canvasFrameRef}

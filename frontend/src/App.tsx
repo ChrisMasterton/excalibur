@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import type { CSSProperties } from 'react'
 import './App.css'
 import { AgentPromptDialog } from './components/AgentPromptDialog'
+import { AssistantPanel } from './components/AssistantPanel'
 import { DocumentTabs } from './components/DocumentTabs'
 import { ExcalidrawWorkspace } from './components/ExcalidrawWorkspace'
 import { MermaidWorkspace } from './components/MermaidWorkspace'
@@ -13,6 +14,7 @@ import { Sidebar } from './components/Sidebar'
 import { SymbolBoard } from './components/SymbolBoard'
 import { useAgentPrompt } from './hooks/useAgentPrompt'
 import { useAppLayout } from './hooks/useAppLayout'
+import { useDiagramAssistant } from './hooks/useDiagramAssistant'
 import { useDocumentActions } from './hooks/useDocumentActions'
 import { useDocumentTabs } from './hooks/useDocumentTabs'
 import { useExcalidrawDocument } from './hooks/useExcalidrawDocument'
@@ -183,6 +185,20 @@ function App() {
     readMermaidCache,
   })
 
+  const assistant = useDiagramAssistant({
+    excalidrawApi: excalidraw.api,
+    getCanvasOwner: excalidraw.getCanvasOwner,
+    documents,
+    activeDocument,
+    getActiveDocument,
+    getDocument,
+    workspace: layout.workspace,
+    getWorkspace: layout.getWorkspace,
+    settings,
+    isSettingsOpen: layout.isSettingsOpen,
+    isOpen: layout.isAssistantOpen,
+  })
+
   const projectActions = useProjectActions({
     excalidraw,
     mermaid,
@@ -302,9 +318,11 @@ function App() {
             saveFeedback={saveButtonFeedback.excalidraw}
             isRefitting={excalidraw.isRefittingText}
             apiReady={Boolean(excalidraw.api)}
+            assistantOpen={layout.isAssistantOpen}
             canvasFrameRef={imageImport.canvasFrameRef}
             onRename={excalidraw.handleRename}
             onToggleMode={tabs.toggleActiveMode}
+            onToggleAssistant={layout.toggleAssistant}
             onCanvasClick={references.handleExcalidrawClick}
             onNew={actions.handleNewExcalidraw}
             onOpen={() => void actions.handleOpenExcalidraw()}
@@ -349,8 +367,26 @@ function App() {
             onTextChange={mermaid.handleTextChange}
             onKeyDown={mermaid.handleKeyDown}
           />
+          {assistant.visible ? (
+            <AssistantPanel
+              documentId={assistant.documentId}
+              entries={assistant.entries}
+              draft={assistant.draft}
+              isRunning={assistant.isRunning}
+              model={assistant.model}
+              keyMissing={assistant.keyMissing}
+              onDraftChange={assistant.setDraft}
+              onSend={assistant.send}
+              onStop={assistant.stop}
+              onRetry={assistant.retry}
+              onNewChat={assistant.newChat}
+              onOpenSettings={layout.openSettings}
+              onClose={layout.closeAssistant}
+            />
+          ) : null}
           <ReferencesPanel
-            symbol={references.symbol}
+            // The assistant takes the docked slot while it is showing; a pick made while viewing waits behind it.
+            symbol={assistant.visible ? null : references.symbol}
             projectName={references.projectName}
             inProject={references.inProject}
             isIndexing={references.isIndexing}

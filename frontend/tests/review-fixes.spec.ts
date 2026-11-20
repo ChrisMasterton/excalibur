@@ -46,6 +46,45 @@ test('deleting the last element immediately after opening is saved', async ({ pa
   }).toBe(0)
 })
 
+test('undo after opening a drawing only takes back the edit, and never reaches across tabs', async ({ page }) => {
+  const live = () =>
+    page.evaluate(() => {
+      const raw = window.localStorage.getItem('excalibur.excalidraw.autosave.current')
+      return raw ? JSON.parse(JSON.parse(raw).contents).elements.filter((e: { isDeleted: boolean }) => !e.isDeleted).length : 0
+    })
+  const undo = page.locator('.canvas-frame').getByRole('button', { name: 'Undo' })
+  await openProjectFile(page, 'Review', `${root}/drawing.excalidraw`)
+  await enterEditMode(page)
+  await expect(undo).toBeDisabled()
+  await page.locator('label').filter({ has: page.getByRole('radio', { name: 'Rectangle', exact: true }) }).click()
+  const frame = (await page.locator('.canvas-frame').boundingBox())!
+  await page.mouse.move(frame.x + frame.width - 160, frame.y + frame.height - 160)
+  await page.mouse.down()
+  await page.mouse.move(frame.x + frame.width - 80, frame.y + frame.height - 100)
+  await page.mouse.up()
+  await expect.poll(live).toBe(2)
+
+  // The file's own box was the starting point, not part of the edit.
+  await undo.click()
+  await expect.poll(live).toBe(1)
+  await expect(undo).toBeDisabled()
+  await page.locator('.canvas-frame').getByRole('button', { name: 'Redo' }).click()
+  await expect.poll(live).toBe(2)
+
+  // Undo then redo on another tab must not replay this tab's rectangle there. Excalidraw's
+  // history.clear() does not refresh its buttons, so they may still look enabled; a forced
+  // click on a truly disabled button does nothing, which is also fine.
+  await page.locator('.workspace-panel:not([hidden])').getByRole('button', { name: 'New drawing' }).click()
+  await expect(page.getByRole('tablist', { name: 'Open documents' }).getByRole('tab')).toHaveCount(2)
+  await undo.click({ force: true })
+  await page.waitForTimeout(300)
+  await page.locator('.canvas-frame').getByRole('button', { name: 'Redo' }).click({ force: true })
+  await page.waitForTimeout(300)
+  expect(await live()).toBe(0)
+  await page.getByRole('tab', { name: /^drawing/ }).click()
+  await expect.poll(live).toBe(2)
+})
+
 test('settings owns keyboard focus and blocks document shortcuts', async ({ page }) => {
   await openProjectFile(page, 'Review', `${root}/first.mmd`)
   await page.keyboard.press('ControlOrMeta+,')

@@ -63,6 +63,11 @@ export const api = {
   loadSettings: () => invoke<unknown>('load_settings'),
   saveSettings: (settings: Record<string, unknown>) => invoke<void>('save_settings', { settings }),
 
+  /** The OpenRouter API key lives in the OS keychain, never in `settings.json`. `null` means none is stored. */
+  getApiKey: () => invoke<string | null>('get_api_key'),
+  setApiKey: (key: string) => invoke<void>('set_api_key', { key }),
+  deleteApiKey: () => invoke<void>('delete_api_key'),
+
   pathKind: (path: string) => invoke<'directory' | 'excalidraw' | 'mermaid' | 'image' | 'unsupported'>('path_kind', { path }),
   takePendingFiles: () => invoke<string[]>('take_pending_file'),
   exitApp: () => invoke('exit_app'),

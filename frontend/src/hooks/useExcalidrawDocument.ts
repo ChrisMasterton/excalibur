@@ -111,6 +111,12 @@ export function useExcalidrawDocument({
   showSaveFeedback,
 }: UseExcalidrawDocumentOptions) {
   const [excalidrawApi, setExcalidrawApi] = useState<ExcalidrawImperativeAPI | null>(null)
+  /**
+   * The canvas API as of the last commit. Loading a tab reads it from here, not
+   * from its closure: the start-up restore runs with callbacks created before
+   * the API arrived and finishes, after its backend calls, once it is there.
+   */
+  const excalidrawApiRef = useRef<ExcalidrawImperativeAPI | null>(null)
   const [path, setPath] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [message, setMessage] = useState('')
@@ -146,6 +152,8 @@ export function useExcalidrawDocument({
   )
   /** Which tab the canvas is currently holding. */
   const liveIdRef = useRef<string | null>(null)
+  /** Bumped whenever a scene is loaded, so a tab that left and came back reads as a different scene. */
+  const loadCountRef = useRef(0)
 
   useEffect(() => {
     isVisibleRef.current = isVisible
@@ -234,7 +242,8 @@ export function useExcalidrawDocument({
         viewport,
       } = request
 
-      if (!excalidrawApi) {
+      const canvas = excalidrawApiRef.current
+      if (!canvas) {
         pendingContentsRef.current = request
         setWorkspace('excalidraw')
         return
@@ -263,6 +272,7 @@ export function useExcalidrawDocument({
         sceneSnapshotRef.current = snapshot
         // From here on the canvas belongs to this tab, so live state mirrors into it.
         liveIdRef.current = documentId
+        loadCountRef.current += 1
         setDocument(nextPath, normalizedName)
 
         // Scroll/zoom ride along with the scene so the tab reappears where it was.
@@ -273,13 +283,19 @@ export function useExcalidrawDocument({
           nextAppState.zoom = { value: viewport.zoom }
         }
         applyingSceneRef.current = true
-        excalidrawApi.updateScene({
+        // Loading a tab is scene initialisation, not an edit: `NEVER` makes it the
+        // undo baseline. Left uncaptured, the next edit's undo step would also
+        // remove everything the file held. The one canvas is shared by every tab,
+        // so the previous tab's undo steps must not be replayed onto this one either.
+        canvas.updateScene({
           elements: sanitizedElements as never[],
           appState: nextAppState as never,
+          captureUpdate: CaptureUpdateAction.NEVER,
         })
+        canvas.history.clear()
         const files = raw.files ? Object.values(raw.files) : []
         if (files.length) {
-          excalidrawApi.addFiles(files)
+          canvas.addFiles(files)
         }
 
         if (snapshot.hasContent) {
@@ -302,22 +318,24 @@ export function useExcalidrawDocument({
         applyingSceneRef.current = false
       }
     },
-    [excalidrawApi, setCurrentAutosave, setDocument, setWorkspace, updateDirtyState],
+    [setCurrentAutosave, setDocument, setWorkspace, updateDirtyState],
   )
 
   const flushPendingContents = useCallback(() => {
-    if (!excalidrawApi || !pendingContentsRef.current) {
+    if (!excalidrawApiRef.current || !pendingContentsRef.current) {
       return false
     }
     const pendingContents = pendingContentsRef.current
     pendingContentsRef.current = null
     applyContents(pendingContents)
     return true
-  }, [applyContents, excalidrawApi])
+  }, [applyContents])
 
+  // A load requested before the canvas existed is applied in the commit that brings it.
   useEffect(() => {
+    excalidrawApiRef.current = excalidrawApi
     flushPendingContents()
-  }, [flushPendingContents])
+  }, [excalidrawApi, flushPendingContents])
 
   const handleChange = useCallback(
     (...[elements, appState, files]: ExcalidrawChangeArgs) => {
@@ -394,6 +412,15 @@ export function useExcalidrawDocument({
       })
     },
     [applyContents, readCache],
+  )
+
+  /**
+   * Which tab's scene the canvas holds, and which load of it. Work that spans
+   * awaits (an assistant turn) compares this before touching the canvas.
+   */
+  const getCanvasOwner = useCallback(
+    () => ({ documentId: liveIdRef.current, load: loadCountRef.current }),
+    [],
   )
 
   /** Forgets that the canvas holds this tab, so it is reloaded from its cache next time. */
@@ -687,6 +714,7 @@ export function useExcalidrawDocument({
     recoverableAutosave,
     setMessage,
     captureIntoCache,
+    getCanvasOwner,
     loadDocument,
     releaseDocument,
     detachDocument,

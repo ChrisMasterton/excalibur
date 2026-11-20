@@ -88,7 +88,7 @@ async function pickUser(page: Page) {
   await openProjectFile(page, '/mock/board/classes.mmd')
   await expect(page.locator('.diagram svg')).toBeVisible()
   await page.locator('.diagram [id^="classId-User-"]').first().click()
-  await expect(references(page).locator('.references-name')).toHaveText('User')
+  await expect(references(page).locator('.docked-panel-title')).toHaveText('User')
 }
 
 test('the board button is dead until the symbol has documents to show', async ({ page }) => {
@@ -101,7 +101,7 @@ test('the board button is dead until the symbol has documents to show', async ({
   )
   await expect(page.locator('.diagram svg')).toBeVisible()
   await page.locator('.diagram [id^="classId-Ledger-"]').first().click()
-  await expect(references(page).locator('.references-name')).toHaveText('Ledger')
+  await expect(references(page).locator('.docked-panel-title')).toHaveText('Ledger')
   await expect(references(page).getByRole('button', { name: 'Board' })).toBeDisabled()
 
   // The same symbol inside a project has somewhere to go.

@@ -4,6 +4,8 @@ export type MockState = {
   invocations: Array<{ cmd: string; args: Record<string, unknown> }>
   savedFiles: Record<string, string>
   settings: Record<string, unknown>
+  /** The keychain stand-in: the one OpenRouter key, or null when none is stored. */
+  apiKey: string | null
   confirmMessages: string[]
   recents: Array<{ kind: string; path: string }>
   savedPngs: Array<{ name: string; path: string; byteLength: number; digest: string }>
@@ -118,6 +120,7 @@ export async function installTauriMock(page: Page) {
       invocations,
       savedFiles,
       settings,
+      apiKey: null,
       confirmMessages,
       recents,
       savedPngs,
@@ -158,6 +161,8 @@ export async function installTauriMock(page: Page) {
       async invoke(cmd, args = {}) {
         const loggedArgs = { ...(args ?? {}) }
         delete loggedArgs.request
+        // Secrets stay out of the log, as they stay out of the real backend's.
+        delete loggedArgs.key
         invocations.push({ cmd, args: loggedArgs })
         if (heldCommand?.command === cmd) {
           await heldCommand.promise
@@ -194,6 +199,18 @@ export async function installTauriMock(page: Page) {
           case 'save_settings':
             Object.assign(settings, args.settings)
             return null
+          case 'get_api_key':
+            return window.__PLAYWRIGHT_TAURI_MOCK__.apiKey
+          case 'delete_api_key':
+            window.__PLAYWRIGHT_TAURI_MOCK__.apiKey = null
+            return null
+          case 'set_api_key': {
+            // Mirrors the Rust validation in src-tauri/src/main.rs.
+            const key = typeof args.key === 'string' ? args.key.trim() : ''
+            if (!key) throw new Error('API key cannot be empty.')
+            window.__PLAYWRIGHT_TAURI_MOCK__.apiKey = key
+            return null
+          }
           case 'plugin:event|listen':
             listenerId += 1
             listenerEntries[listenerId] = {

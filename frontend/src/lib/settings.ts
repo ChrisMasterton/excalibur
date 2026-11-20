@@ -19,6 +19,11 @@ export type Settings = {
   previewWheelAction: WheelAction
   /** Let "Fit to window" enlarge small diagrams beyond 100%. */
   previewFitUpscale: boolean
+  /**
+   * The OpenRouter model the diagram assistant uses. Free text so a newly
+   * released model needs no code change. The API key lives in the OS keychain, not here.
+   */
+  assistantModel: string
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -28,7 +33,11 @@ export const DEFAULT_SETTINGS: Settings = {
   previewZoomSpeed: 1,
   previewWheelAction: 'pan',
   previewFitUpscale: false,
+  assistantModel: 'openai/gpt-6-luna',
 }
+
+/** Longer than any real model id, short enough that a pasted paragraph can't end up in a request. */
+export const MODEL_ID_MAX_LENGTH = 100
 
 export const SETTINGS_LIMITS = {
   recentsLimit: { min: 1, max: 100, step: 1 },
@@ -45,6 +54,11 @@ function clampNumber(value: unknown, fallback: number, limits: { min: number; ma
   return Math.min(limits.max, Math.max(limits.min, number))
 }
 
+function modelId(value: unknown, fallback: string) {
+  const trimmed = typeof value === 'string' ? value.trim().slice(0, MODEL_ID_MAX_LENGTH).trim() : ''
+  return trimmed || fallback
+}
+
 /** Fills in defaults and clamps whatever was on disk, so a hand-edited file can't break the UI. */
 export function normalizeSettings(raw: unknown): Settings {
   const source = (raw && typeof raw === 'object' ? raw : {}) as Partial<Record<keyof Settings, unknown>>
@@ -59,5 +73,6 @@ export function normalizeSettings(raw: unknown): Settings {
     previewZoomSpeed: clampNumber(source.previewZoomSpeed, DEFAULT_SETTINGS.previewZoomSpeed, SETTINGS_LIMITS.previewZoomSpeed),
     previewWheelAction: source.previewWheelAction === 'zoom' ? 'zoom' : 'pan',
     previewFitUpscale: typeof source.previewFitUpscale === 'boolean' ? source.previewFitUpscale : DEFAULT_SETTINGS.previewFitUpscale,
+    assistantModel: modelId(source.assistantModel, DEFAULT_SETTINGS.assistantModel),
   }
 }

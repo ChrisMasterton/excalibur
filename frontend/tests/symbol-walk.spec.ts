@@ -103,7 +103,7 @@ test('the picked symbol follows every tab switch until the panel closes', async 
   await page.getByRole('tab', { name: 'Domain classes' }).click()
   await page.locator('.diagram [id^="classId-User-"]').first().click()
   const references = page.getByRole('complementary', { name: 'References' })
-  await expect(references.locator('.references-name')).toHaveText('User')
+  await expect(references.locator('.docked-panel-title')).toHaveText('User')
   await expect(page.locator('.diagram .symbol-highlight').first()).toBeVisible()
 
   // Ctrl+Tab to the sequence diagram: the mark is already there, panel untouched.
@@ -218,7 +218,7 @@ test('saved symbol locators refresh marks without moving the viewport or undoing
   await openProjectFile(page, '/mock/walk/flow.mmd')
   await page.locator('.diagram [id^="flowchart-A-"]').first().click()
   const references = page.getByRole('complementary', { name: 'References' })
-  await expect(references.locator('.references-name')).toHaveText('User')
+  await expect(references.locator('.docked-panel-title')).toHaveText('User')
   await expect(page.locator('.diagram [id^="flowchart-A-"].symbol-highlight')).toBeVisible()
   await enterEditMode(page)
   const source = page.getByRole('textbox', { name: 'Mermaid source' })

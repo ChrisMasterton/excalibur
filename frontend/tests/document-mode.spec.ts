@@ -190,9 +190,9 @@ test('clicking a Mermaid node lists every document in the project that mentions 
 
   const references = page.getByRole('complementary', { name: 'References' })
   await expect(references).toBeVisible()
-  await expect(references.locator('.references-name')).toHaveText('User')
-  await expect(references.locator('.references-hint')).toContainText('class')
-  await expect(references.locator('.references-hint')).toContainText(PROJECT.name)
+  await expect(references.locator('.docked-panel-title')).toHaveText('User')
+  await expect(references.locator('.docked-panel-subtitle')).toContainText('class')
+  await expect(references.locator('.docked-panel-subtitle')).toContainText(PROJECT.name)
   // The class diagram and the sequence diagram both name `User`.
   await expect(references.locator('.symbol-hit')).toHaveCount(2)
   await expect(references.getByRole('button', { name: /Domain classes/ })).toBeVisible()
@@ -228,7 +228,7 @@ test('the references panel closes from its own button and works while editing', 
   // Clicking the preview resolves symbols in edit mode too.
   await page.locator('.diagram [id^="classId-Order-"]').first().click()
   const references = page.getByRole('complementary', { name: 'References' })
-  await expect(references.locator('.references-name')).toHaveText('Order')
+  await expect(references.locator('.docked-panel-title')).toHaveText('Order')
 
   await references.getByRole('button', { name: 'Close references' }).click()
   await expect(references).toHaveCount(0)
@@ -249,7 +249,7 @@ test('clicking a labelled Excalidraw element in view mode opens its references',
   await page.mouse.click(box!.x + 61, box!.y + 21)
 
   const references = page.getByRole('complementary', { name: 'References' })
-  await expect(references.locator('.references-name')).toHaveText('User')
+  await expect(references.locator('.docked-panel-title')).toHaveText('User')
   // The drawing, the class diagram, and the sequence diagram all name `User`.
   await expect(references.locator('.symbol-hit')).toHaveCount(3)
 })

@@ -6,6 +6,7 @@ import { readPreference, writePreference } from '../lib/preferences'
 const SIDEBAR_PANEL_KEY = 'excalibur.sidebar.panel'
 const SIDEBAR_WIDTH_KEY = 'excalibur.sidebar.width'
 const MERMAID_EDITOR_COLLAPSED_KEY = 'excalibur.mermaid.editorCollapsed'
+const ASSISTANT_OPEN_KEY = 'excalibur.assistant.open'
 
 export const SIDEBAR_DEFAULT_WIDTH = 280
 export const SIDEBAR_MIN_WIDTH = 220
@@ -34,6 +35,7 @@ export function useAppLayout() {
   const [isMermaidEditorCollapsed, setIsMermaidEditorCollapsed] = useState(() =>
     readStoredFlag(MERMAID_EDITOR_COLLAPSED_KEY, false),
   )
+  const [isAssistantOpen, setIsAssistantOpen] = useState(() => readStoredFlag(ASSISTANT_OPEN_KEY, false))
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const workspaceRef = useRef(workspace)
 
@@ -57,10 +59,16 @@ export function useAppLayout() {
     writePreference(MERMAID_EDITOR_COLLAPSED_KEY, String(isMermaidEditorCollapsed))
   }, [isMermaidEditorCollapsed])
 
+  useEffect(() => {
+    writePreference(ASSISTANT_OPEN_KEY, String(isAssistantOpen))
+  }, [isAssistantOpen])
+
   /** The workspace as of right now, for callbacks that must not close over stale state. */
   const getWorkspace = useCallback(() => workspaceRef.current, [])
 
   const toggleMermaidEditor = useCallback(() => setIsMermaidEditorCollapsed((current) => !current), [])
+  const toggleAssistant = useCallback(() => setIsAssistantOpen((current) => !current), [])
+  const closeAssistant = useCallback(() => setIsAssistantOpen(false), [])
   const openSettings = useCallback(() => setIsSettingsOpen(true), [])
   const closeSettings = useCallback(() => setIsSettingsOpen(false), [])
 
@@ -76,6 +84,9 @@ export function useAppLayout() {
     setSidebarWidth,
     isMermaidEditorCollapsed,
     toggleMermaidEditor,
+    isAssistantOpen,
+    toggleAssistant,
+    closeAssistant,
     isSettingsOpen,
     openSettings,
     closeSettings,
