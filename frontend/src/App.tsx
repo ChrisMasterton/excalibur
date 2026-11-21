@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import type { CSSProperties } from 'react'
 import './App.css'
 import { AgentPromptDialog } from './components/AgentPromptDialog'
@@ -14,7 +14,7 @@ import { Sidebar } from './components/Sidebar'
 import { SymbolBoard } from './components/SymbolBoard'
 import { useAgentPrompt } from './hooks/useAgentPrompt'
 import { useAppLayout } from './hooks/useAppLayout'
-import { useDiagramAssistant } from './hooks/useDiagramAssistant'
+import { useDiagramAssistant, type AssistantTargets } from './hooks/useDiagramAssistant'
 import { useDocumentActions } from './hooks/useDocumentActions'
 import { useDocumentTabs } from './hooks/useDocumentTabs'
 import { useExcalidrawDocument } from './hooks/useExcalidrawDocument'
@@ -30,6 +30,8 @@ import { useSidebarData } from './hooks/useSidebarData'
 import { useSymbolBoard } from './hooks/useSymbolBoard'
 import { useSymbolIndex } from './hooks/useSymbolIndex'
 import { useSymbolReferences } from './hooks/useSymbolReferences'
+import { createExcalidrawTarget } from './lib/assistant/targets/excalidraw'
+import { createMermaidTarget } from './lib/assistant/targets/mermaid'
 import type { ProjectFile } from './types'
 
 function App() {
@@ -185,9 +187,18 @@ function App() {
     readMermaidCache,
   })
 
+  const { api: excalidrawApi, getCanvasOwner } = excalidraw
+  const { assistantEditor: mermaidEditor } = mermaid
+  const assistantTargets = useMemo<AssistantTargets>(
+    () => ({
+      excalidraw: excalidrawApi ? createExcalidrawTarget(excalidrawApi, getCanvasOwner) : null,
+      mermaid: createMermaidTarget(mermaidEditor),
+    }),
+    [excalidrawApi, getCanvasOwner, mermaidEditor],
+  )
+
   const assistant = useDiagramAssistant({
-    excalidrawApi: excalidraw.api,
-    getCanvasOwner: excalidraw.getCanvasOwner,
+    targets: assistantTargets,
     documents,
     activeDocument,
     getActiveDocument,
@@ -353,10 +364,12 @@ function App() {
             diagram={mermaid.diagram}
             error={mermaid.error}
             isRendering={mermaid.isRendering}
+            assistantOpen={layout.isAssistantOpen}
             previewRef={mermaid.previewRef}
             viewportRef={mermaid.viewportRef}
             onRename={mermaid.handleRename}
             onToggleMode={tabs.toggleActiveMode}
+            onToggleAssistant={layout.toggleAssistant}
             onNodeClick={references.handleMermaidClick}
             onOpen={() => void actions.handleOpenMermaid()}
             onSave={() => void mermaid.handleSave()}
@@ -370,6 +383,7 @@ function App() {
           {assistant.visible ? (
             <AssistantPanel
               documentId={assistant.documentId}
+              kind={assistant.kind}
               entries={assistant.entries}
               draft={assistant.draft}
               isRunning={assistant.isRunning}

@@ -3,6 +3,7 @@ import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
 import { useRef, type ComponentProps, type DragEvent, type PointerEvent, type RefObject } from 'react'
 import { isClickWithoutDrag } from '../lib/pointer'
 import type { DocumentMode } from '../types'
+import { AssistantToggle } from './AssistantToggle'
 import { DocumentToolbar } from './DocumentToolbar'
 import { IconButton } from './IconButton'
 import { ModeToggle } from './ModeToggle'
@@ -140,17 +141,7 @@ export function ExcalidrawWorkspace({
         {isViewing ? null : (
           <>
             <span className="toolbar-divider" />
-            <IconButton
-              icon="assistant"
-              label="Assistant"
-              title={assistantOpen ? 'Assistant — hide the panel' : 'Assistant — show the panel'}
-              showLabel
-              active={assistantOpen}
-              // A toggle says it is off too, not only when it is on.
-              aria-pressed={assistantOpen}
-              disabled={!apiReady}
-              onClick={onToggleAssistant}
-            />
+            <AssistantToggle open={assistantOpen} disabled={!apiReady} onToggle={onToggleAssistant} />
           </>
         )}
       </DocumentToolbar>

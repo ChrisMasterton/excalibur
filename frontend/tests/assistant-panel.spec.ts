@@ -1,6 +1,23 @@
 import { expect, test, type Page } from '@playwright/test'
-import { errorBody, finalStep, routeOpenRouter, toolStep, type Body, type Reply, type ReplyBody } from './fixtures/assistant-replies'
-import { getMockState, installTauriMock } from './support'
+import { finalStep, routeOpenRouter, toolStep, type Reply, type ReplyBody } from './fixtures/assistant-replies'
+import {
+  ask,
+  documentTabs,
+  fail,
+  gate,
+  historyLength,
+  input,
+  ok,
+  openPanel,
+  panel,
+  start,
+  thread,
+  toggle,
+  toolbar,
+  userText,
+  waitForIdle,
+} from './fixtures/assistant-ui'
+import { getMockState } from './support'
 
 /**
  * The assistant panel driven through the real UI against the live canvas:
@@ -14,18 +31,6 @@ const SHOTS =
   '/private/tmp/claude-501/-Users-chris-Projects-excalibur/ec191cbf-1dba-45cb-b19d-edde6c52fe2a/scratchpad/panel'
 const AUTOSAVE_KEY = 'excalibur.excalidraw.autosave.current'
 const ASK = 'I want a landing page that links to a sign-in page, then after sign-in it links to the dashboard home'
-
-/** The text of the last user message in a request. */
-function userText(body: Body) {
-  const items = body.input as Array<{ type: string; role?: string; content?: unknown }>
-  const message = [...items].reverse().find((item) => item.type === 'message' && item.role === 'user')
-  return String(message?.content ?? '')
-}
-
-const historyLength = (body: Body) => (body.input as unknown[]).length
-
-const ok = (body: unknown): ReplyBody => ({ body })
-const fail = (status: number, message: string): ReplyBody => ({ status, body: errorBody(status, message), headers: { 'x-should-retry': 'false' } })
 
 /** The headline request as the model might answer it: the pages first, then the links, then a sentence. */
 function headlineReplies(): Reply[] {
@@ -105,61 +110,6 @@ function describeScene(elements: readonly SceneElement[]) {
         .every((label) => byId.get(label.containerId!)!.index < label.index),
     positions: Object.fromEntries(nodes.map((node) => [labelOf(node.id), { x: node.x, y: node.y }])),
   }
-}
-
-async function start(
-  page: Page,
-  options: { key?: boolean; settings?: Record<string, unknown>; backendLatencyMs?: number } = {},
-) {
-  await installTauriMock(page)
-  await page.addInitScript(
-    ({ key, settings, backendLatencyMs }) => {
-      const mock = window.__PLAYWRIGHT_TAURI_MOCK__!
-      Object.assign(mock.settings, settings)
-      if (key) mock.apiKey = 'sk-or-v1-test-0123456789'
-      if (backendLatencyMs) {
-        // The real backend answers over IPC, some milliseconds after the call; the mock answers in a microtask.
-        const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (...args: unknown[]) => Promise<unknown> } })
-          .__TAURI_INTERNALS__
-        const invoke = internals.invoke.bind(internals)
-        internals.invoke = async (...args) => {
-          await new Promise((resolve) => setTimeout(resolve, backendLatencyMs))
-          return invoke(...args)
-        }
-      }
-    },
-    { key: options.key ?? true, settings: options.settings ?? {}, backendLatencyMs: options.backendLatencyMs ?? 0 },
-  )
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
-  page.on('console', (message) => {
-    if (message.type() === 'error') errors.push(message.text())
-  })
-  await page.goto('/')
-  await expect(toolbar(page).getByRole('button', { name: 'Editing' })).toBeVisible()
-  return { errors }
-}
-
-const documentTabs = (page: Page) => page.getByRole('tablist', { name: 'Open documents' }).getByRole('tab')
-const toolbar = (page: Page) => page.locator('.workspace-panel:not([hidden])')
-const toggle = (page: Page) => toolbar(page).getByRole('button', { name: 'Assistant', exact: true })
-const panel = (page: Page) => page.getByRole('complementary', { name: 'Assistant' })
-const input = (page: Page) => panel(page).getByRole('textbox', { name: 'Message the assistant' })
-const thread = (page: Page) => panel(page).getByRole('log', { name: 'Conversation' })
-
-async function openPanel(page: Page) {
-  await toggle(page).click()
-  await expect(panel(page)).toBeVisible()
-}
-
-async function ask(page: Page, text: string) {
-  await input(page).fill(text)
-  await input(page).press('Enter')
-}
-
-async function waitForIdle(page: Page) {
-  await expect(panel(page).getByRole('button', { name: 'Send' })).toBeVisible()
-  await expect(thread(page).getByText('Working…')).toHaveCount(0)
 }
 
 test('draws the headline flow on an empty drawing', async ({ page }) => {
@@ -265,14 +215,6 @@ test('running out of credits says where to fix it, without sending the user to S
   expect(mock.bodies).toHaveLength(2)
   expect(mock.bodies[1]).toEqual(mock.bodies[0])
 })
-
-function gate() {
-  let release!: (reply: ReplyBody) => void
-  const promise = new Promise<ReplyBody>((resolve) => {
-    release = resolve
-  })
-  return { promise, release }
-}
 
 const undoButton = (page: Page) => page.locator('.canvas-frame').getByRole('button', { name: 'Undo' })
 const redoButton = (page: Page) => page.locator('.canvas-frame').getByRole('button', { name: 'Redo' })
@@ -587,10 +529,11 @@ test('the assistant is only offered while editing a drawing, and remembers being
   await toolbar(page).getByRole('button', { name: 'Viewing' }).click()
   await expect(panel(page)).toBeVisible()
 
+  // Open or closed is one preference: a Mermaid tab being edited shows the panel as well.
   await page.getByRole('tab', { name: 'Mermaid', exact: true }).click()
   await expect(page.getByRole('textbox', { name: 'Mermaid source' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Assistant', exact: true })).toHaveCount(0)
-  await expect(panel(page)).toHaveCount(0)
+  await expect(toggle(page)).toHaveAttribute('aria-pressed', 'true')
+  await expect(panel(page)).toBeVisible()
   await page.getByRole('tab', { name: 'Excalidraw', exact: true }).click()
   await expect(panel(page)).toBeVisible()
 

@@ -176,11 +176,19 @@ export function initializeMermaid() {
 }
 
 /**
+ * The text the preview hands to Mermaid: the source without a byte-order mark
+ * or surrounding whitespace. Empty means there is nothing to draw.
+ */
+export function renderableMermaidSource(source: string) {
+  return source.replace(/^\uFEFF/, '').trim()
+}
+
+/**
  * Parses Mermaid source and returns everything it named. Frontmatter is handled
  * by Mermaid's own preprocessor, so the source is passed through as written.
  */
 export async function extractMermaidSymbols(source: string): Promise<MermaidExtraction | null> {
-  const text = source.replace(/^\uFEFF/, '').trim()
+  const text = renderableMermaidSource(source)
   if (!text) {
     return null
   }

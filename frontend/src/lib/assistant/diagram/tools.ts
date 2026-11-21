@@ -1,3 +1,4 @@
+import { isInputObject, strictSchema as schema, unreadableInputError } from '../toolSchema'
 import type { AssistantToolDefinition } from '../types'
 
 /**
@@ -31,10 +32,6 @@ const MAX_ID_LENGTH = 64
 const MAX_LABEL_LENGTH = 200
 
 const idProperty = (description: string) => ({ type: 'string', description })
-
-function schema(properties: Record<string, unknown>): AssistantToolDefinition['inputSchema'] {
-  return { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
-}
 
 export const DIAGRAM_TOOLS: AssistantToolDefinition[] = [
   {
@@ -145,14 +142,10 @@ export function parseToolCall(name: string, input: unknown): Parsed {
   if (!TOOL_NAMES.includes(name)) {
     return { ok: false, error: `There is no tool called "${name}". The diagram tools are ${TOOL_NAMES.join(', ')}.` }
   }
-  const keys = Object.keys((DIAGRAM_TOOLS.find((tool) => tool.name === name)!.inputSchema.properties))
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    return {
-      ok: false,
-      error: `The input to ${name} could not be read. Send a JSON object with ${keys.map((key) => `"${key}"`).join(', ')}.`,
-    }
+  if (!isInputObject(input)) {
+    return { ok: false, error: unreadableInputError(name, DIAGRAM_TOOLS.find((tool) => tool.name === name)!) }
   }
-  const record = input as Record<string, unknown>
+  const record = input
   const fields: Record<string, string | Error> = {}
   switch (name) {
     case 'add_node':

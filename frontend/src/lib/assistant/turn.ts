@@ -11,7 +11,7 @@ const DEFAULT_MAX_STEPS = 8
 
 /**
  * Drives one user request: send it, apply each step's tool calls to the
- * canvas, send the results back, until the model stops calling tools.
+ * document, send the results back, until the model stops calling tools.
  *
  * Cancelling is an outcome, not a failure, so the panel can treat it like any
  * other ending; every other `AssistantError` is rethrown for the panel to show.
@@ -33,7 +33,9 @@ export async function runAssistantTurn(options: {
   try {
     if (signal.aborted) return 'cancelled'
     // The model sees the diagram as it was when the user asked, followed by the ask.
-    let step: ModelStep = await session.sendUserMessage(`${host.describeDiagram()}\n\n${userText}`, signal)
+    const diagram = await host.describeDiagram()
+    if (signal.aborted) return 'cancelled'
+    let step: ModelStep = await session.sendUserMessage(`${diagram}\n\n${userText}`, signal)
 
     for (let count = 1; ; count += 1) {
       if (signal.aborted) return 'cancelled'
@@ -41,11 +43,12 @@ export async function runAssistantTurn(options: {
       if (step.ended) return step.ended
       if (!step.toolCalls.length) return 'done'
 
-      const applied = host.applyToolCalls(step.toolCalls)
-      // The canvas no longer holds this turn's document; nothing more may be sent for it.
-      if (!applied) return 'interrupted'
+      const applied = await host.applyToolCalls(step.toolCalls)
+      // The editor no longer holds this turn's document, or the turn was stopped
+      // while the calls were applied; nothing more may be sent for it.
+      if (!applied) return signal.aborted ? 'cancelled' : 'interrupted'
       if (applied.summaries.length) onEvent({ type: 'actions', summaries: applied.summaries })
-      // The calls already changed the canvas, so the model is not asked for more.
+      // The calls already changed the document, so the model is not asked for more.
       if (count >= maxSteps) return 'step_limit'
       if (signal.aborted) return 'cancelled'
 

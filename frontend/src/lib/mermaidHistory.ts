@@ -6,6 +6,12 @@ export type MermaidHistoryState = {
 
 export type MermaidHistoryAction =
   | { type: 'set'; text: string }
+  /**
+   * Changes the text inside the latest undo step instead of adding one, so a
+   * change made in several writes (an assistant turn) undoes in one go.
+   * With no step to join yet it is a `set`.
+   */
+  | { type: 'amend'; text: string }
   | { type: 'undo' }
   | { type: 'redo' }
   | { type: 'restore'; state: MermaidHistoryState }
@@ -22,6 +28,9 @@ export function mermaidHistoryReducer(
       const past = state.past.length >= 100 ? state.past.slice(1) : state.past
       return { text: action.text, past: [...past, state.text], future: [] }
     }
+    case 'amend':
+      if (state.past.length === 0) return mermaidHistoryReducer(state, { type: 'set', text: action.text })
+      return { text: action.text, past: state.past, future: [] }
     case 'undo': {
       if (state.past.length === 0) return state
       const previous = state.past[state.past.length - 1]

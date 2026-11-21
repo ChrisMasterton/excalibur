@@ -102,11 +102,13 @@ Project metadata is an extensible JSON object. Diagram paths are relative to the
 
 ## AI Assistant
 
-The **Assistant** button in the Excalidraw toolbar opens a chat panel beside the canvas. Describe a diagram, or a change to the one you have, and it is drawn for you:
+The **Assistant** button in the Excalidraw and Mermaid toolbars opens a chat panel beside the canvas or the editor. Describe a diagram, or a change to the one you have, and it is drawn or written for you:
 
 > A landing page that links to a sign-in page, then after sign-in to the dashboard home
 
-The button is shown while a drawing is in **Editing** mode, and the panel remembers whether you left it open.
+> A sequence diagram for logging in with an expired session
+
+The button is shown while a document is in **Editing** mode, and the panel remembers whether you left it open, in both workspaces.
 
 ### Setup
 
@@ -115,7 +117,7 @@ The assistant uses [OpenRouter](https://openrouter.ai), so one key reaches every
 - Paste an **OpenRouter API key**. It is stored in the operating system's keychain (Keychain on macOS, Credential Manager on Windows, the Secret Service on Linux), never in `settings.json`, and is not shown again after saving.
 - Optionally change the **Model**. The default is `openai/gpt-6-luna`. Any OpenRouter model id can be entered, for example `anthropic/claude-sonnet-5.5`; the model has to support tool calling.
 
-### What it can do
+### What it can do in an Excalidraw drawing
 
 - **Add nodes** as rectangles (pages, steps, things), diamonds (decisions), or ellipses (starts, ends, states), **rename** them, and **remove** them.
 - **Link nodes** with arrows, with or without a label on the arrow, and remove links.
@@ -124,17 +126,24 @@ The assistant uses [OpenRouter](https://openrouter.ai), so one key reaches every
 
 The model never chooses coordinates. A diagram on an empty canvas is laid out automatically and fitted to the window; later additions are placed next to the nodes they connect to, and nothing that was already on the canvas moves unless you ask for a rearrange. Arrows are bound to their shapes, so everything stays connected when you drag it afterwards.
 
+### What it can do in a Mermaid diagram
+
+- **Write and edit the Mermaid source** for you, in any diagram type Mermaid supports: flowcharts, sequence, class, ER, state, Gantt, and so on. The preview updates as each change lands.
+- **Make small changes in place**: "add a password-reset branch after Sign in" edits just the lines involved, and every other line stays exactly as you wrote it. A new diagram, or a rewrite, replaces the source as a whole.
+- **Only apply changes that parse**: each change is checked with Mermaid before it reaches the editor. One that does not parse is not applied; the model is shown Mermaid's error and corrects itself. If your own source does not render, its error is sent along with your message, so "fix my diagram" works without pasting it.
+- **Keep the title**: the `title:` in a diagram's YAML frontmatter, which the toolbar shows as its title, is kept unless you ask to change it, and is added when you ask for a title.
+
 ### Working with it
 
-- Each request is **one undo step**, however many shapes it added: `Cmd/Ctrl+Z` takes the whole change back.
-- The panel lists each change as it lands. **Stop** ends a request; what was drawn up to that point stays on the canvas.
-- Every tab has **its own conversation**, and follow-ups build on it. **New chat** starts over without touching the drawing. Conversations are not saved: closing the tab or the app ends them.
-- Switching to another tab, or to Viewing, stops a request in progress.
+- Each request is **one undo step**, however many changes it made: `Cmd/Ctrl+Z` on the canvas, or in the Mermaid editor, takes the whole change back. If you type in the Mermaid editor while a request is running, your typing is kept as its own step.
+- The panel lists each change as it lands. **Stop** ends a request; what was changed up to that point stays.
+- Every tab has **its own conversation**, and follow-ups build on it. **New chat** starts over without touching the document. Conversations are not saved: closing the tab or the app ends them.
+- Switching to another tab, or to Viewing, stops a request in progress. A request never changes any tab but the one it was made in.
 - Changing the model in Settings starts a fresh conversation, since one model's history is never sent to another.
 
 ### What is sent
 
-Requests go straight from the app to OpenRouter over HTTPS; there is no Excalibur server in between. A request carries your messages and a text description of the diagram: each node's label and shape and which nodes are connected. Positions, images, file names, and paths are not sent. Each conversation also sends a random session id, which lets OpenRouter keep the conversation on one provider so its prompt cache is reused; it identifies nothing else. No app attribution headers are sent. What OpenRouter and the model's provider retain is governed by your OpenRouter account's privacy settings.
+Requests go straight from the app to OpenRouter over HTTPS; there is no Excalibur server in between. A request carries your messages and the current diagram. For an Excalidraw drawing that is a text description of it: each node's label and shape and which nodes are connected. Positions, images, file names, and paths are not sent. For a Mermaid diagram it is the diagram's source text as it stands in the editor, along with Mermaid's error when it does not parse; file names and paths are not sent. Each conversation also sends a random session id, which lets OpenRouter keep the conversation on one provider so its prompt cache is reused; it identifies nothing else. No app attribution headers are sent. What OpenRouter and the model's provider retain is governed by your OpenRouter account's privacy settings.
 
 ## Settings
 
@@ -157,7 +166,7 @@ frontend/       React + Vite frontend (Excalidraw, Mermaid)
   src/components/   Sidebar, toolbar, workspaces, references panel, assistant panel, symbol board, zoom/pan viewport
   src/hooks/        Document tabs and modes, the Excalidraw/Mermaid engines, the symbol index, the assistant's conversations
   src/lib/          Tauri command wrappers, Mermaid conversion, symbol extraction + picking, board thumbnails, text refit
-  src/lib/assistant/  Diagram engine (tools, layout), OpenRouter adapter, turn loop
+  src/lib/assistant/  Excalidraw engine (tools, layout), Mermaid engine (source edits, parse check), editor targets, OpenRouter adapter, turn loop
 src-tauri/      Tauri 2 backend (Rust): file dialogs, recents, projects (projects.json), keychain access for the assistant's key
 install.sh      Build & install script
 run.sh          Launch a release build

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type KeyboardEvent } from 'react'
-import { EXAMPLE_REQUESTS, type ThreadEntry } from '../lib/assistant/thread'
+import { EMPTY_STATE, type ThreadEntry } from '../lib/assistant/thread'
+import type { DiagramKind } from '../types'
 import { DockedPanel } from './DockedPanel'
 import { Icon } from './Icon'
 import { IconButton } from './IconButton'
@@ -7,6 +8,8 @@ import { IconButton } from './IconButton'
 type AssistantPanelProps = {
   /** The tab whose conversation is shown; the thread scrolls to its end when it changes. */
   documentId: string | null
+  /** The kind of document the conversation is about; the empty panel's examples follow it. */
+  kind: DiagramKind
   entries: readonly ThreadEntry[]
   draft: string
   isRunning: boolean
@@ -23,13 +26,14 @@ type AssistantPanelProps = {
 }
 
 /**
- * The conversation beside the canvas: what the user asked, what the model said
+ * The conversation beside the editor: what the user asked, what the model said
  * and the changes it made. Model text and change summaries are only ever text
  * nodes. The thread is a polite live region, so each new line is announced
  * without interrupting.
  */
 export function AssistantPanel({
   documentId,
+  kind,
   entries,
   draft,
   isRunning,
@@ -77,6 +81,7 @@ export function AssistantPanel({
   }
 
   const last = entries[entries.length - 1]
+  const emptyState = EMPTY_STATE[kind]
 
   return (
     <DockedPanel
@@ -93,10 +98,10 @@ export function AssistantPanel({
       <div ref={scrollRef} className="assistant-scroll">
         {entries.length ? null : (
           <div className="assistant-intro">
-            <p>Describe a diagram and the assistant draws it on this canvas. Follow-up messages change the same drawing.</p>
+            <p>{emptyState.intro}</p>
             <p className="assistant-intro-label">Try</p>
             <ul className="assistant-examples">
-              {EXAMPLE_REQUESTS.map((example) => (
+              {emptyState.examples.map((example) => (
                 <li key={example}>
                   <button type="button" className="assistant-example" onClick={() => fillExample(example)}>
                     {example}

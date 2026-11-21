@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent } from 'react'
 import mermaid from 'mermaid'
 import type { ZoomPanHandle } from '../components/ZoomPanViewport'
-import { INITIAL_MERMAID_TEXT, mermaidHistoryReducer } from '../lib/mermaidHistory'
+import type { MermaidEditorAccess } from '../lib/assistant/targets/mermaid'
+import { INITIAL_MERMAID_TEXT, mermaidHistoryReducer, type MermaidHistoryAction } from '../lib/mermaidHistory'
 import { applySymbolHighlight, clearSymbolHighlight } from '../lib/mermaidHighlight'
-import { extractMermaidSymbols, initializeMermaid, type MermaidExtraction } from '../lib/mermaidSymbols'
+import { extractMermaidSymbols, initializeMermaid, renderableMermaidSource, type MermaidExtraction } from '../lib/mermaidSymbols'
 import { pickMermaidSymbol, type PickedSymbol } from '../lib/symbolPick'
 import type { SymbolLocator } from '../lib/symbols'
 import {
@@ -93,7 +94,7 @@ export function useMermaidDocument({
   const renderIsCurrent = renderState.documentId === documentId && renderState.source === text
   const diagram = renderIsCurrent && renderState.status === 'ready' ? renderState.diagram : EMPTY_DIAGRAM
   const error = renderIsCurrent && renderState.status === 'error' ? renderState.message : ''
-  const isRendering = Boolean(documentId && text.replace(/^\uFEFF/, '').trim()) &&
+  const isRendering = Boolean(documentId && renderableMermaidSource(text)) &&
     (!renderIsCurrent || renderState.status === 'rendering')
   const previewRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<ZoomPanHandle | null>(null)
@@ -102,12 +103,23 @@ export function useMermaidDocument({
 
   const pathRef = useRef<string | null>(null)
   const persistedTextRef = useRef(INITIAL_MERMAID_TEXT)
+  /** Kept by `commitHistory`, so it is current before React renders the change. */
   const historyRef = useRef(history)
+  /** Bumped by every change to the history, so a writer can tell whether anyone else changed it since. */
+  const revisionRef = useRef(0)
   /** Which tab the editor is currently holding. */
   const liveIdRef = useRef<string | null>(null)
+  /** Bumped whenever the editor takes on or lets go of a tab, so a tab reloaded into it reads as a different load. */
+  const loadCountRef = useRef(0)
+
+  /** Every change to the text and its undo history goes through here. */
+  const commitHistory = useCallback((action: MermaidHistoryAction) => {
+    historyRef.current = mermaidHistoryReducer(historyRef.current, action)
+    revisionRef.current += 1
+    dispatch(action)
+  }, [])
 
   useEffect(() => {
-    historyRef.current = history
     const id = liveIdRef.current
     if (id) writeCache(id, { history, persistedText: persistedTextRef.current, viewport: viewportRef.current?.getTransform() ?? null })
   }, [history, writeCache])
@@ -152,7 +164,7 @@ export function useMermaidDocument({
     let isActive = true
     const request = { documentId, source: text }
     const render = async () => {
-      const cleanedText = text.replace(/^\uFEFF/, '').trim()
+      const cleanedText = renderableMermaidSource(text)
       if (!documentId || !cleanedText) {
         setRenderState({ ...request, status: 'empty' })
         return
@@ -201,6 +213,7 @@ export function useMermaidDocument({
         viewport: null,
       }
       liveIdRef.current = document.id
+      loadCountRef.current += 1
       setDocumentId(document.id)
       // A tab that has never been looked at goes back to auto-fitting, so one tab's
       // manual zoom cannot leak into the next. The re-fit lands with its own SVG.
@@ -210,20 +223,20 @@ export function useMermaidDocument({
         viewportRef.current?.fit()
       }
       setHighlight(null)
-      historyRef.current = cache.history
-      dispatch({ type: 'restore', state: cache.history })
+      commitHistory({ type: 'restore', state: cache.history })
       persistedTextRef.current = cache.persistedText
       setDocument(document.path, document.name)
       markDirty(cache.history.text !== cache.persistedText)
       setMessage(nextMessage)
     },
-    [markDirty, readCache, setDocument],
+    [commitHistory, markDirty, readCache, setDocument],
   )
 
   /** Forgets that the editor holds this tab, so it is reloaded from its cache next time. */
   const releaseDocument = useCallback((id: string) => {
     if (liveIdRef.current === id) {
       liveIdRef.current = null
+      loadCountRef.current += 1
       setDocumentId(null)
     }
   }, [])
@@ -242,10 +255,24 @@ export function useMermaidDocument({
 
   const handleTextChange = useCallback(
     (nextText: string) => {
-      dispatch({ type: 'set', text: nextText })
+      commitHistory({ type: 'set', text: nextText })
       updateDirtyState(nextText)
     },
-    [updateDirtyState],
+    [commitHistory, updateDirtyState],
+  )
+
+  /** The assistant's way into the editor; see `MermaidEditorAccess`. */
+  const assistantEditor = useMemo<MermaidEditorAccess>(
+    () => ({
+      getOwner: () => ({ documentId: liveIdRef.current, load: loadCountRef.current }),
+      getText: () => historyRef.current.text,
+      writeText: (nextText, join) => {
+        commitHistory(join !== null && join === revisionRef.current ? { type: 'amend', text: nextText } : { type: 'set', text: nextText })
+        updateDirtyState(nextText)
+        return revisionRef.current
+      },
+    }),
+    [commitHistory, updateDirtyState],
   )
 
   const handleKeyDown = useCallback(
@@ -254,27 +281,27 @@ export function useMermaidDocument({
       if (isModifier && event.key.toLowerCase() === 'z') {
         event.preventDefault()
         if (event.shiftKey) {
-          const nextText = history.future[0]
+          const nextText = historyRef.current.future[0]
           if (nextText !== undefined) {
             updateDirtyState(nextText)
           }
-          dispatch({ type: 'redo' })
+          commitHistory({ type: 'redo' })
         } else {
-          const nextText = history.past[history.past.length - 1]
+          const nextText = historyRef.current.past[historyRef.current.past.length - 1]
           if (nextText !== undefined) {
             updateDirtyState(nextText)
           }
-          dispatch({ type: 'undo' })
+          commitHistory({ type: 'undo' })
         }
         return
       }
       if (isModifier && event.key.toLowerCase() === 'y') {
         event.preventDefault()
-        const nextText = history.future[0]
+        const nextText = historyRef.current.future[0]
         if (nextText !== undefined) {
           updateDirtyState(nextText)
         }
-        dispatch({ type: 'redo' })
+        commitHistory({ type: 'redo' })
         return
       }
       if (event.key === 'Tab' && !isModifier) {
@@ -288,7 +315,7 @@ export function useMermaidDocument({
         })
       }
     },
-    [handleTextChange, history.future, history.past, updateDirtyState],
+    [commitHistory, handleTextChange, updateDirtyState],
   )
 
   const handleSave = useCallback(async () => {
@@ -375,7 +402,7 @@ export function useMermaidDocument({
     if (!container || !container.contains(target)) {
       return null
     }
-    const source = historyRef.current.text.replace(/^\uFEFF/, '').trim()
+    const source = renderableMermaidSource(historyRef.current.text)
     if (!source) {
       return null
     }
@@ -432,7 +459,7 @@ export function useMermaidDocument({
    * null, when there is nothing to convert.
    */
   const prepareConversion = useCallback((): MermaidConversionRequest | null => {
-    const cleanedText = text.replace(/^\uFEFF/, '').trim()
+    const cleanedText = renderableMermaidSource(text)
     if (!cleanedText) {
       setMessage('Nothing to convert yet.')
       return null
@@ -469,6 +496,7 @@ export function useMermaidDocument({
     setMessage,
     setConverting: setIsConverting,
     captureIntoCache,
+    assistantEditor,
     loadDocument,
     releaseDocument,
     relocateDocument,

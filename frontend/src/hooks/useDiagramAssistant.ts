@@ -1,29 +1,33 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types'
-import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
-import { commitTurn, pushTurnStep, revealTurn, viewportCenter } from '../lib/assistant/canvas'
 import { createProviderSession } from '../lib/assistant/providers'
 import {
   EMPTY_THREAD,
   KEY_CHANGED_NOTICE,
-  UNEXPECTED_ERROR,
   freshSessionNotice,
   outcomeNotice,
+  unexpectedError,
   type InterruptCause,
   type Thread,
   type ThreadEntry,
 } from '../lib/assistant/thread'
 import { runAssistantTurn } from '../lib/assistant/turn'
-import { AssistantError, type AssistantTurnHost, type DiagramSession, type ProviderSession } from '../lib/assistant/types'
+import {
+  AssistantError,
+  type AssistantTarget,
+  type AssistantTargetSession,
+  type AssistantTargetTurn,
+  type EditorOwner,
+  type ProviderSession,
+} from '../lib/assistant/types'
 import type { Settings } from '../lib/settings'
 import { api, errorMessage } from '../lib/tauri'
 import type { DiagramKind, OpenDocument } from '../types'
 
-type CanvasOwner = { documentId: string | null; load: number }
+/** How the assistant reaches each kind of editor; null while that editor is not ready to be worked on. */
+export type AssistantTargets = Record<DiagramKind, AssistantTarget | null>
 
 type UseDiagramAssistantOptions = {
-  excalidrawApi: ExcalidrawImperativeAPI | null
-  getCanvasOwner: () => CanvasOwner
+  targets: AssistantTargets
   documents: OpenDocument[]
   activeDocument: OpenDocument | null
   getActiveDocument: () => OpenDocument | null
@@ -40,7 +44,9 @@ export type DiagramAssistantApi = ReturnType<typeof useDiagramAssistant>
 
 /** What a conversation keeps besides its thread: the sessions, and the turn in flight. */
 type Conversation = {
-  diagram: DiagramSession | null
+  /** The kind of document the sessions were made for. */
+  kind: DiagramKind | null
+  diagram: AssistantTargetSession | null
   provider: ProviderSession | null
   /** What the provider session was created with; a different model needs a new one. */
   identity: { model: string; apiKey: string } | null
@@ -52,27 +58,27 @@ type Conversation = {
 
 type NewEntry = ThreadEntry extends infer Entry ? (Entry extends ThreadEntry ? Omit<Entry, 'id'> : never) : never
 
-/** The engine (and dagre with it) loads on first use, like the provider adapter. */
-const loadEngine = () => import('../lib/assistant/diagram')
+const sameOwner = (a: EditorOwner, b: EditorOwner) => a.documentId === b.documentId && a.load === b.load
 
 async function readApiKey() {
   return (await api.getApiKey())?.trim() || null
 }
 
 /**
- * The diagram assistant beside the Excalidraw canvas. Each document tab has
- * its own conversation, held in memory only: its thread, its diagram session
- * (which keeps the model's node ids stable) and its provider session (whose
- * history is in the API's own format). Closing a tab drops it.
+ * The diagram assistant beside the editor, for every kind of document. Each
+ * document tab has its own conversation, held in memory only: its thread, its
+ * diagram session (for Excalidraw, which keeps the model's node ids stable)
+ * and its provider session (whose history is in the API's own format).
+ * Closing a tab drops it. What differs between kinds of document lives in the
+ * `targets`, chosen by the tab's kind.
  *
- * A turn only ever touches the canvas while it still holds the scene the turn
- * started on, open for editing and on screen; leaving it stops the turn. All
- * of a turn's changes become one undo step, and reach the document through
- * Excalidraw's `onChange` like any drawing, so dirty state and autosave follow.
+ * A turn only ever touches the editor while it still holds the document the
+ * turn started on, open for editing and on screen; leaving it stops the turn.
+ * All of a turn's changes become one undo step, and reach the document the way
+ * the user's own edits do, so dirty state and autosave follow.
  */
 export function useDiagramAssistant({
-  excalidrawApi,
-  getCanvasOwner,
+  targets,
   documents,
   activeDocument,
   getActiveDocument,
@@ -95,9 +101,8 @@ export function useDiagramAssistant({
   }, [settings])
 
   const available =
-    Boolean(excalidrawApi) &&
-    workspace === 'excalidraw' &&
-    activeDocument?.kind === 'excalidraw' &&
+    Boolean(activeDocument && targets[activeDocument.kind]) &&
+    workspace === activeDocument?.kind &&
     activeDocument.mode === 'edit'
   const visible = available && isOpen
 
@@ -131,7 +136,7 @@ export function useDiagramAssistant({
   const conversationFor = useCallback((documentId: string) => {
     let conversation = conversationsRef.current.get(documentId)
     if (!conversation) {
-      conversation = { diagram: null, provider: null, identity: null, exchanges: 0, controller: null, interrupted: null }
+      conversation = { kind: null, diagram: null, provider: null, identity: null, exchanges: 0, controller: null, interrupted: null }
       conversationsRef.current.set(documentId, conversation)
     }
     return conversation
@@ -157,13 +162,13 @@ export function useDiagramAssistant({
     })
   }, [documents])
 
-  // A turn never keeps running against a canvas that has gone elsewhere.
+  // A turn never keeps running against an editor that has gone elsewhere.
   useEffect(() => {
     for (const [id, conversation] of conversationsRef.current) {
       if (!conversation.controller) {
         continue
       }
-      const isActive = activeDocument?.id === id && workspace === 'excalidraw'
+      const isActive = activeDocument?.id === id && workspace === activeDocument.kind
       if (isActive && activeDocument.mode === 'edit') {
         continue
       }
@@ -195,27 +200,12 @@ export function useDiagramAssistant({
     }
   }, [isSettingsOpen, visible])
 
-  /** Whether the canvas still holds exactly the scene `owner` describes. */
-  const canvasHolds = useCallback(
-    (owner: CanvasOwner) => {
-      const now = getCanvasOwner()
-      return now.documentId === owner.documentId && now.load === owner.load
-    },
-    [getCanvasOwner],
-  )
-
-  /** …and whether that scene may still be edited: open for editing, with the Excalidraw workspace showing. */
-  const canEdit = useCallback(
-    (owner: CanvasOwner) =>
-      canvasHolds(owner) && getDocument(owner.documentId)?.mode === 'edit' && getWorkspace() === 'excalidraw',
-    [canvasHolds, getDocument, getWorkspace],
-  )
-
   const runTurn = useCallback(
     async (documentId: string, text: string, options: { echo: boolean }) => {
-      const canvas = excalidrawApi
+      const kind = getDocument(documentId)?.kind
+      const target = kind ? targets[kind] : null
       const conversation = conversationFor(documentId)
-      if (!canvas || conversation.controller) {
+      if (!kind || !target || conversation.controller) {
         return
       }
       const controller = new AbortController()
@@ -224,10 +214,9 @@ export function useDiagramAssistant({
       patchThread(documentId, (thread) => ({ ...thread, running: true }))
 
       const model = settingsRef.current.assistantModel
-      let before: ExcalidrawElement[] | null = null
-      let owner: CanvasOwner | null = null
-      let wasEmpty = false
-      let changed = false
+      let turn: AssistantTargetTurn | null = null
+      /** Whether the editor may still show this turn's work: it holds the document, open for editing, on screen. */
+      let canEdit = () => false
       try {
         let apiKey: string | null
         try {
@@ -241,17 +230,19 @@ export function useDiagramAssistant({
           return
         }
 
-        const engine = await loadEngine()
+        const engine = await target.load()
         const identity = conversation.identity
-        const newSession = () =>
-          createProviderSession({ apiKey, model, system: engine.DIAGRAM_SYSTEM_PROMPT, tools: engine.DIAGRAM_TOOLS })
-        if (!conversation.provider || !identity || identity.model !== model) {
+        const newSession = () => createProviderSession({ apiKey, model, system: engine.system, tools: engine.tools })
+        if (!conversation.provider || !identity || identity.model !== model || conversation.kind !== kind) {
           // One model's history, reasoning items included, is never sent to
-          // another, so the diagram ids start over too.
-          if (conversation.provider) {
+          // another, so the diagram ids start over too. A tab whose document
+          // became another kind starts over without a word: its history
+          // describes a different editor.
+          if (conversation.provider && conversation.kind === kind) {
             appendEntry(documentId, { kind: 'notice', text: freshSessionNotice(model) })
           }
-          conversation.diagram = engine.createDiagramSession()
+          conversation.kind = kind
+          conversation.diagram = engine.createSession()
           conversation.provider = await newSession()
           conversation.identity = { model, apiKey }
           conversation.exchanges = 0
@@ -272,48 +263,28 @@ export function useDiagramAssistant({
 
         const diagram = conversation.diagram!
         await diagram.ready()
-        const startedOn = getCanvasOwner()
-        owner = startedOn
-        if (startedOn.documentId === documentId) {
-          before = [...canvas.getSceneElementsIncludingDeleted()]
-          wasEmpty = !before.some((element) => !element.isDeleted)
-        }
-        const turn = diagram.beginTurn()
-        const host: AssistantTurnHost = {
-          describeDiagram: () => diagram.describe(canvas.getSceneElementsIncludingDeleted()),
-          applyToolCalls: (calls) => {
-            if (startedOn.documentId !== documentId || !canEdit(startedOn)) {
-              return null
-            }
-            const result = turn.apply(canvas.getSceneElementsIncludingDeleted(), calls, {
-              viewportCenter: viewportCenter(canvas.getAppState()),
-            })
-            if (result.changed) {
-              pushTurnStep(canvas, result.elements)
-              changed = true
-            }
-            return { results: result.results, summaries: result.summaries }
-          },
-        }
+        const startedOn = target.getOwner()
+        const holds = () => startedOn.documentId === documentId && sameOwner(target.getOwner(), startedOn)
+        canEdit = () => holds() && getDocument(documentId)?.mode === 'edit' && getWorkspace() === kind
         // Checked after the awaits above: the user may have moved on while the session was set up.
-        const outcome =
-          startedOn.documentId === documentId && canEdit(startedOn)
-            ? await runAssistantTurn({
-                session: conversation.provider!,
-                host,
-                userText: text,
-                signal: controller.signal,
-                onEvent: (event) =>
-                  appendEntry(
-                    documentId,
-                    event.type === 'text' ? { kind: 'assistant', text: event.text } : { kind: 'actions', summaries: event.summaries },
-                  ),
-              })
-            : controller.signal.aborted
-              ? 'cancelled'
-              : 'interrupted'
+        turn = canEdit() ? diagram.beginTurn({ holds, mayChange: () => !controller.signal.aborted && canEdit() }) : null
+        const outcome = turn
+          ? await runAssistantTurn({
+              session: conversation.provider!,
+              host: turn,
+              userText: text,
+              signal: controller.signal,
+              onEvent: (event) =>
+                appendEntry(
+                  documentId,
+                  event.type === 'text' ? { kind: 'assistant', text: event.text } : { kind: 'actions', summaries: event.summaries },
+                ),
+            })
+          : controller.signal.aborted
+            ? 'cancelled'
+            : 'interrupted'
         conversation.exchanges += 1
-        const notice = outcomeNotice(outcome, { interrupted: conversation.interrupted, changed })
+        const notice = outcomeNotice(outcome, { interrupted: conversation.interrupted, changed: turn?.changed() ?? false, kind })
         if (notice) {
           appendEntry(documentId, { kind: 'notice', text: notice })
         }
@@ -323,23 +294,18 @@ export function useDiagramAssistant({
         }
         appendEntry(documentId, {
           kind: 'error',
-          text: error instanceof AssistantError ? error.message : UNEXPECTED_ERROR,
+          text: error instanceof AssistantError ? error.message : unexpectedError(kind),
           retryText: text,
           auth: error instanceof AssistantError && error.kind === 'auth',
         })
       } finally {
-        // However the turn ended, what it drew is one undo step, as long as the scene is still here.
-        if (changed && owner && before && canvasHolds(owner)) {
-          commitTurn(canvas, before)
-          if (canEdit(owner) && getActiveDocument()?.id === documentId) {
-            revealTurn(canvas, before, wasEmpty)
-          }
-        }
+        // However the turn ended, what it changed is one undo step.
+        turn?.finish({ reveal: canEdit() && getActiveDocument()?.id === documentId })
         conversation.controller = null
         patchThread(documentId, (thread) => ({ ...thread, running: false }))
       }
     },
-    [appendEntry, canEdit, canvasHolds, conversationFor, excalidrawApi, getActiveDocument, getCanvasOwner, patchThread],
+    [appendEntry, conversationFor, getActiveDocument, getDocument, getWorkspace, patchThread, targets],
   )
 
   const activeId = activeDocument?.id ?? null
@@ -387,8 +353,10 @@ export function useDiagramAssistant({
   )
 
   return {
-    /** The toolbar button exists only where the assistant can work: an Excalidraw document being edited. */
+    /** Whether the assistant can work on the active tab: a document being edited, its editor ready. */
     available,
+    /** The kind of document the panel is talking about. */
+    kind: activeDocument?.kind ?? 'excalidraw',
     visible,
     /** Changes when the tab changes, so the panel can tell one conversation from the next. */
     documentId: activeId,

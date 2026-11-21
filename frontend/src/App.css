@@ -1324,6 +1324,39 @@
   grid-template-columns: 1fr;
 }
 
+/*
+ * A docked panel or a wide sidebar can leave too little room for the code and
+ * the preview side by side; below the width both columns need, the code sits
+ * above the preview instead of pushing it under the panel.
+ */
+.mermaid-workspace {
+  container: mermaid-workspace / inline-size;
+}
+
+@container mermaid-workspace (max-width: 595px) {
+  .mermaid-grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(160px, 2fr) minmax(220px, 3fr);
+  }
+
+  .mermaid-grid.editor-collapsed {
+    grid-template-rows: 1fr;
+  }
+}
+
+/* Narrower still, the toolbar's buttons no longer fit beside the title, so they go below it, as in a narrow window. */
+@container mermaid-workspace (max-width: 559px) {
+  .toolbar {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .toolbar-actions {
+    justify-self: start;
+    flex-wrap: wrap;
+  }
+}
+
 .mermaid-editor {
   display: flex;
   min-height: 0;

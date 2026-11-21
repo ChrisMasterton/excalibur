@@ -2,6 +2,7 @@ import { memo, type KeyboardEvent, type RefObject } from 'react'
 import type { PinnedDiagram } from '../lib/mermaidSvg'
 import type { Settings } from '../lib/settings'
 import type { DocumentMode } from '../types'
+import { AssistantToggle } from './AssistantToggle'
 import { DocumentToolbar } from './DocumentToolbar'
 import { IconButton } from './IconButton'
 import { ModeToggle } from './ModeToggle'
@@ -28,11 +29,14 @@ type MermaidWorkspaceProps = {
   diagram: PinnedDiagram
   error: string
   isRendering: boolean
+  /** Whether the assistant panel is open; the toggle only exists while editing. */
+  assistantOpen: boolean
   /** Wraps the rendered SVG so the highlight pass can query it. */
   previewRef: RefObject<HTMLDivElement | null>
   viewportRef: RefObject<ZoomPanHandle | null>
   onRename: (name: string) => Promise<void>
   onToggleMode: () => void
+  onToggleAssistant: () => void
   /** A click (not a pan) on a rendered node, for the references lookup. */
   onNodeClick: (target: Element) => void
   onOpen: () => void
@@ -80,10 +84,12 @@ export function MermaidWorkspace({
   diagram,
   error,
   isRendering,
+  assistantOpen,
   previewRef,
   viewportRef,
   onRename,
   onToggleMode,
+  onToggleAssistant,
   onNodeClick,
   onOpen,
   onSave,
@@ -99,7 +105,7 @@ export function MermaidWorkspace({
   const isViewing = mode === 'view'
 
   return (
-    <section className="workspace-panel" hidden={hidden} aria-label="Mermaid editor">
+    <section className="workspace-panel mermaid-workspace" hidden={hidden} aria-label="Mermaid editor">
       <DocumentToolbar
         kind="mermaid"
         diagramType={diagramType}
@@ -146,6 +152,12 @@ export function MermaidWorkspace({
           busy={isConverting}
           onClick={onConvert}
         />
+        {isViewing ? null : (
+          <>
+            <span className="toolbar-divider" />
+            <AssistantToggle open={assistantOpen} onToggle={onToggleAssistant} />
+          </>
+        )}
       </DocumentToolbar>
       <div className={`mermaid-grid${editorCollapsed ? ' editor-collapsed' : ''}`}>
         <div className="mermaid-editor" hidden={editorCollapsed}>
