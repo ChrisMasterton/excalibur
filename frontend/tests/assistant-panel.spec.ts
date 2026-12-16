@@ -1,3 +1,4 @@
+import { newDocument } from './support'
 import { expect, test, type Page } from '@playwright/test'
 import { finalStep, routeOpenRouter, toolStep, type Reply, type ReplyBody } from './fixtures/assistant-replies'
 import {
@@ -29,7 +30,6 @@ import { getMockState } from './support'
 const SHOTS =
   process.env.PANEL_SCREENSHOTS ??
   '/private/tmp/claude-501/-Users-chris-Projects-excalibur/ec191cbf-1dba-45cb-b19d-edde6c52fe2a/scratchpad/panel'
-const AUTOSAVE_KEY = 'excalibur.excalidraw.autosave.current'
 const ASK = 'I want a landing page that links to a sign-in page, then after sign-in it links to the dashboard home'
 
 /** The headline request as the model might answer it: the pages first, then the links, then a sentence. */
@@ -74,9 +74,9 @@ type SceneElement = {
 
 /** The live elements of the drawing the app last autosaved; null when it autosaved nothing. */
 async function readCanvas(page: Page) {
-  const raw = await page.evaluate((key) => window.localStorage.getItem(key), AUTOSAVE_KEY)
+  const raw = await page.evaluate(async () => (await import('/src/lib/autosave.ts')).canvasBackup.current?.contents)
   if (!raw) return null
-  const elements = JSON.parse(JSON.parse(raw).contents).elements as SceneElement[]
+  const elements = JSON.parse(raw).elements as SceneElement[]
   return elements.filter((element) => !element.isDeleted)
 }
 
@@ -530,11 +530,11 @@ test('the assistant is only offered while editing a drawing, and remembers being
   await expect(panel(page)).toBeVisible()
 
   // Open or closed is one preference: a Mermaid tab being edited shows the panel as well.
-  await page.getByRole('tab', { name: 'Mermaid', exact: true }).click()
+  await newDocument(page, 'Mermaid')
   await expect(page.getByRole('textbox', { name: 'Mermaid source' })).toBeVisible()
   await expect(toggle(page)).toHaveAttribute('aria-pressed', 'true')
   await expect(panel(page)).toBeVisible()
-  await page.getByRole('tab', { name: 'Excalidraw', exact: true }).click()
+  await page.locator('.document-tab').first().getByRole('tab').click()
   await expect(panel(page)).toBeVisible()
 
   await page.reload()

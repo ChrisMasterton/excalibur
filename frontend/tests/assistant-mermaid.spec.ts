@@ -1,3 +1,4 @@
+import { newDocument } from './support'
 import { expect, test, type Page } from '@playwright/test'
 import { DIAGRAM_SYSTEM_PROMPT } from '../src/lib/assistant/diagram/prompt'
 import { MERMAID_SYSTEM_PROMPT } from '../src/lib/assistant/mermaid/prompt'
@@ -37,7 +38,6 @@ declare global {
 const SHOTS =
   process.env.MERMAID_PANEL_SCREENSHOTS ??
   '/private/tmp/claude-501/-Users-chris-Projects-excalibur/ec191cbf-1dba-45cb-b19d-edde6c52fe2a/scratchpad/mermaid'
-const AUTOSAVE_KEY = 'excalibur.excalidraw.autosave.current'
 const ASK = 'A sequence diagram for logging in with an expired session'
 
 const SEQUENCE = [
@@ -64,13 +64,8 @@ const source = (page: Page) => page.getByRole('textbox', { name: 'Mermaid source
 const preview = (page: Page) => page.locator('.mermaid-preview .diagram')
 const dirtyDot = (page: Page) => page.locator('.document-tab.is-active .dirty-dot')
 
-const workspaceTab = (page: Page, name: 'Excalidraw' | 'Mermaid') =>
-  // The name carries "Unsaved changes" while a tab of that kind is dirty.
-  page.getByRole('tab', { name: new RegExp(`^${name}( Unsaved changes)?$`) })
-
-/** Switches to the Mermaid workspace, which opens a new Mermaid tab holding the sample. */
 async function openMermaidTab(page: Page) {
-  await workspaceTab(page, 'Mermaid').click()
+  await newDocument(page, 'Mermaid')
   await expect(source(page)).toHaveValue(INITIAL_MERMAID_TEXT)
   await expect(preview(page)).toContainText('Ship it')
 }
@@ -95,9 +90,9 @@ async function holdParse(page: Page, text: string) {
 }
 
 async function readCanvas(page: Page) {
-  const raw = await page.evaluate((key) => window.localStorage.getItem(key), AUTOSAVE_KEY)
+  const raw = await page.evaluate(async () => (await import('/src/lib/autosave.ts')).canvasBackup.current?.contents)
   if (!raw) return null
-  const elements = JSON.parse(JSON.parse(raw).contents).elements as Array<{ isDeleted?: boolean }>
+  const elements = JSON.parse(raw).elements as Array<{ isDeleted?: boolean }>
   return elements.filter((element) => !element.isDeleted)
 }
 
@@ -359,7 +354,7 @@ test('switching to an Excalidraw tab mid-turn interrupts it and draws nothing th
   await expect(thread(page).getByText('Replaced the diagram (12 lines)')).toBeVisible()
   await expect.poll(() => mock.bodies.length).toBe(2)
 
-  await workspaceTab(page, 'Excalidraw').click()
+  await documentTabs(page).nth(0).click()
   await expect(documentTabs(page).nth(0)).toHaveAttribute('aria-selected', 'true')
   // The drawing has a conversation of its own: none yet.
   await expect(panel(page).locator('.assistant-intro')).toBeVisible()
@@ -372,7 +367,7 @@ test('switching to an Excalidraw tab mid-turn interrupts it and draws nothing th
   expect(mock.bodies).toHaveLength(2)
   expect(await readCanvas(page)).toBeNull()
 
-  await workspaceTab(page, 'Mermaid').click()
+  await documentTabs(page).nth(1).click()
   await expect(source(page)).toHaveValue(SEQUENCE)
   await expect(thread(page).locator('.assistant-user')).toHaveText(`You: ${ASK}`)
   await expect(thread(page).locator('.assistant-notice')).toHaveText('Stopped because you switched to another document.')
@@ -490,7 +485,7 @@ test('an Excalidraw tab still gets its own prompt and tools after a Mermaid tab 
   await ask(page, ASK)
   await waitForIdle(page)
 
-  await workspaceTab(page, 'Excalidraw').click()
+  await documentTabs(page).nth(0).click()
   await expect(panel(page).locator('.assistant-intro')).toBeVisible()
   await ask(page, 'A home page')
   await waitForIdle(page)
@@ -505,7 +500,7 @@ test('an Excalidraw tab still gets its own prompt and tools after a Mermaid tab 
   await expect(thread(page).locator('.assistant-actions li')).toHaveText(['Added “Home”'])
   expect((await readCanvas(page))?.length).toBeGreaterThan(0)
 
-  await workspaceTab(page, 'Mermaid').click()
+  await documentTabs(page).nth(1).click()
   await expect(thread(page).locator('.assistant-user')).toHaveText(`You: ${ASK}`)
   await expect(source(page)).toHaveValue(SEQUENCE)
 })

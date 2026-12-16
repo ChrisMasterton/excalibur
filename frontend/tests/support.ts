@@ -235,14 +235,16 @@ export async function installTauriMock(page: Page) {
           case 'save_excalidraw_file': {
             const request = args.request ?? {}
             const path = request.path ?? `/mock/${getExcalidrawFileName(request.name)}`
+            if (request.path && request.expected_revision !== (savedFiles[path] ?? seed().files?.[path])) throw new Error('Document conflict')
             savedFiles[path] = request.contents
-            return { path }
+            return { path, revision: request.contents }
           }
           case 'save_mermaid_file': {
             const request = args.request ?? {}
             const path = request.path ?? `/mock/${getMermaidFileName(request.name)}`
+            if (request.path && request.expected_revision !== (savedFiles[path] ?? seed().files?.[path])) throw new Error('Document conflict')
             savedFiles[path] = request.contents
-            return { path }
+            return { path, revision: request.contents }
           }
           case 'save_png_file': {
             const request = args.request ?? {}
@@ -265,7 +267,7 @@ export async function installTauriMock(page: Page) {
               trackRecent(cmd === 'load_excalidraw_path' ? 'excalidraw' : 'mermaid', path)
             }
             return {
-              path,
+              path, revision: contents,
               name: fileNameFromPath(path),
               display_name: diagramDisplayNames[path] ?? projectFile?.display_name ?? null,
               contents,
@@ -346,4 +348,9 @@ export async function openProjectFile(page: Page, projectName: string, path: str
   const row = page.locator(`.file-row-main[title="${path}"]`)
   await expect(row).toBeVisible()
   await row.click()
+}
+
+export async function newDocument(page: Page, kind: 'Mermaid' | 'Excalidraw') {
+  await page.getByRole('button', { name: 'New', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'New ' + kind }).click()
 }

@@ -12,19 +12,18 @@ import {
 } from '../lib/images'
 import { baseName } from '../lib/paths'
 import { api } from '../lib/tauri'
-import type { CanvasClientPosition, DiagramKind, ImageImportPayload, OpenDocument } from '../types'
+import type { CanvasClientPosition, ImageImportPayload, OpenDocument } from '../types'
 
 type UseImageImportOptions = {
   getActiveDocument: () => OpenDocument | null
   excalidrawApi: ExcalidrawImperativeAPI | null
-  setWorkspace: (kind: DiagramKind) => void
   setMessage: (message: string) => void
 }
 
 export type ImageImportApi = ReturnType<typeof useImageImport>
 
 /** Dropping images (from the browser or from the OS) onto the Excalidraw canvas. */
-export function useImageImport({ getActiveDocument, excalidrawApi, setWorkspace, setMessage }: UseImageImportOptions) {
+export function useImageImport({ getActiveDocument, excalidrawApi, setMessage }: UseImageImportOptions) {
   const canvasFrameRef = useRef<HTMLDivElement | null>(null)
 
   const isClientPointInCanvasFrame = useCallback((position: CanvasClientPosition) => {
@@ -101,11 +100,10 @@ export function useImageImport({ getActiveDocument, excalidrawApi, setWorkspace,
           lastRetrieved: Date.now(),
         },
       ])
-      setWorkspace('excalidraw')
       setMessage(`Imported ${payload.sourcePath ? baseName(payload.sourcePath) : payload.name}.`)
       return true
     },
-    [excalidrawApi, getActiveDocument, setMessage, setWorkspace],
+    [excalidrawApi, getActiveDocument, setMessage],
   )
 
   const importNativeImagePath = useCallback(

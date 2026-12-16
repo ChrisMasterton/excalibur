@@ -1,6 +1,7 @@
 import type { ExcalidrawAutosave } from '../types'
 
-export const EXCALIDRAW_AUTOSAVE_KEY = 'excalibur.excalidraw.autosave.current'
+// Only the optional closed-tab backup needs a separate lifetime from session recovery.
+export const canvasBackup: { current: { contents: string } | null } = { current: null }
 export const EXCALIDRAW_RECOVERY_KEY = 'excalibur.excalidraw.autosave.recovery'
 
 export function readStoredExcalidrawAutosave(storageKey: string): ExcalidrawAutosave | null {

@@ -16,10 +16,10 @@ import {
 } from '../lib/mermaidSvg'
 import { parseMermaidDiagramType } from '../lib/mermaidDiagramType'
 import { parseMermaidTitle, titleToFileStem } from '../lib/mermaidTitle'
-import { baseName, dirName, fileStem } from '../lib/paths'
+import { baseName, dirName } from '../lib/paths'
 import { api, errorMessage } from '../lib/tauri'
-import type { DiagramKind, OpenDocument } from '../types'
-import type { DocumentPatch, MermaidDocumentCache, QueueDocumentSave } from './useOpenDocuments'
+import type { OpenDocument } from '../types'
+import type { DocumentPatch, MermaidDocumentCache } from './useOpenDocuments'
 
 /** Which nodes of which tab a symbol lookup wants marked. */
 export type MermaidHighlightRequest = {
@@ -42,13 +42,10 @@ export type MermaidConversionRequest = {
 }
 
 type UseMermaidDocumentOptions = {
+  activeDocument: OpenDocument | null
   patchDocument: (id: string | null, patch: DocumentPatch) => void
-  queueDocumentSave: QueueDocumentSave
   readCache: (id: string) => MermaidDocumentCache | null
-  writeCache: (id: string, cache: MermaidDocumentCache) => void
-  refreshRecents: () => void
-  refreshProjectFiles: () => void
-  showSaveFeedback: (kind: DiagramKind) => void
+  writeCache: (id: string, cache: Pick<MermaidDocumentCache, 'history' | 'viewport'>) => void
 }
 
 export type MermaidDocumentApi = ReturnType<typeof useMermaidDocument>
@@ -64,18 +61,14 @@ type MermaidRenderState = { documentId: string | null; source: string } & (
  * whether it differs from disk, and the Mermaid toolbar's actions.
  */
 export function useMermaidDocument({
+  activeDocument,
   patchDocument,
-  queueDocumentSave,
   readCache,
   writeCache,
-  refreshRecents,
-  refreshProjectFiles,
-  showSaveFeedback,
 }: UseMermaidDocumentOptions) {
-  const [path, setPath] = useState<string | null>(null)
-  const [name, setName] = useState('')
+  const name = activeDocument?.name ?? ''
+  const path = activeDocument?.path ?? null
   const [message, setMessage] = useState('')
-  const [dirty, setDirty] = useState(false)
   const [history, dispatch] = useReducer(mermaidHistoryReducer, {
     text: INITIAL_MERMAID_TEXT,
     past: [],
@@ -101,8 +94,6 @@ export function useMermaidDocument({
   /** A "Find in project" hit waiting for its document's SVG to be on screen. */
   const [highlight, setHighlight] = useState<MermaidHighlightRequest | null>(null)
 
-  const pathRef = useRef<string | null>(null)
-  const persistedTextRef = useRef(INITIAL_MERMAID_TEXT)
   /** Kept by `commitHistory`, so it is current before React renders the change. */
   const historyRef = useRef(history)
   /** Bumped by every change to the history, so a writer can tell whether anyone else changed it since. */
@@ -117,37 +108,10 @@ export function useMermaidDocument({
     historyRef.current = mermaidHistoryReducer(historyRef.current, action)
     revisionRef.current += 1
     dispatch(action)
-  }, [])
-
-  useEffect(() => {
-    const id = liveIdRef.current
-    if (id) writeCache(id, { history, persistedText: persistedTextRef.current, viewport: viewportRef.current?.getTransform() ?? null })
-  }, [history, writeCache])
-
-  const setDocument = useCallback(
-    (nextPath: string | null, nextName: string) => {
-      pathRef.current = nextPath
-      setPath(nextPath)
-      setName(nextName)
-      patchDocument(liveIdRef.current, { path: nextPath, name: nextName })
-    },
-    [patchDocument],
-  )
-
-  const markDirty = useCallback(
-    (isDirty: boolean) => {
-      setDirty(isDirty)
-      patchDocument(liveIdRef.current, { dirty: isDirty })
-    },
-    [patchDocument],
-  )
-
-  const updateDirtyState = useCallback(
-    (nextText: string) => {
-      markDirty(nextText !== persistedTextRef.current)
-    },
-    [markDirty],
-  )
+    if (liveIdRef.current && action.type !== 'restore') {
+      writeCache(liveIdRef.current, { history: historyRef.current, viewport: viewportRef.current?.getTransform() ?? null })
+    }
+  }, [writeCache])
 
   // Keep the Mermaid tab labelled with the title from its frontmatter and
   // its icon matched to the diagram type in the source.
@@ -194,7 +158,6 @@ export function useMermaidDocument({
     if (liveId) {
       writeCache(liveId, {
         history: historyRef.current,
-        persistedText: persistedTextRef.current,
         // The viewport is one component shared by every tab, so each tab keeps its own copy.
         viewport: viewportRef.current?.getTransform() ?? null,
       })
@@ -224,12 +187,9 @@ export function useMermaidDocument({
       }
       setHighlight(null)
       commitHistory({ type: 'restore', state: cache.history })
-      persistedTextRef.current = cache.persistedText
-      setDocument(document.path, document.name)
-      markDirty(cache.history.text !== cache.persistedText)
       setMessage(nextMessage)
     },
-    [commitHistory, markDirty, readCache, setDocument],
+    [commitHistory, readCache],
   )
 
   /** Forgets that the editor holds this tab, so it is reloaded from its cache next time. */
@@ -241,24 +201,11 @@ export function useMermaidDocument({
     }
   }, [])
 
-  /** Follows a live document whose file was renamed or moved underneath it. */
-  const relocateDocument = useCallback(
-    (id: string, nextPath: string) => {
-      patchDocument(id, { path: nextPath, name: fileStem(nextPath) })
-      if (id !== liveIdRef.current) {
-        return
-      }
-      setDocument(nextPath, fileStem(nextPath))
-    },
-    [patchDocument, setDocument],
-  )
-
   const handleTextChange = useCallback(
     (nextText: string) => {
       commitHistory({ type: 'set', text: nextText })
-      updateDirtyState(nextText)
     },
-    [commitHistory, updateDirtyState],
+    [commitHistory],
   )
 
   /** The assistant's way into the editor; see `MermaidEditorAccess`. */
@@ -268,11 +215,10 @@ export function useMermaidDocument({
       getText: () => historyRef.current.text,
       writeText: (nextText, join) => {
         commitHistory(join !== null && join === revisionRef.current ? { type: 'amend', text: nextText } : { type: 'set', text: nextText })
-        updateDirtyState(nextText)
         return revisionRef.current
       },
     }),
-    [commitHistory, updateDirtyState],
+    [commitHistory],
   )
 
   const handleKeyDown = useCallback(
@@ -280,27 +226,11 @@ export function useMermaidDocument({
       const isModifier = event.metaKey || event.ctrlKey
       if (isModifier && event.key.toLowerCase() === 'z') {
         event.preventDefault()
-        if (event.shiftKey) {
-          const nextText = historyRef.current.future[0]
-          if (nextText !== undefined) {
-            updateDirtyState(nextText)
-          }
-          commitHistory({ type: 'redo' })
-        } else {
-          const nextText = historyRef.current.past[historyRef.current.past.length - 1]
-          if (nextText !== undefined) {
-            updateDirtyState(nextText)
-          }
-          commitHistory({ type: 'undo' })
-        }
+        commitHistory({ type: event.shiftKey ? 'redo' : 'undo' })
         return
       }
       if (isModifier && event.key.toLowerCase() === 'y') {
         event.preventDefault()
-        const nextText = historyRef.current.future[0]
-        if (nextText !== undefined) {
-          updateDirtyState(nextText)
-        }
         commitHistory({ type: 'redo' })
         return
       }
@@ -315,65 +245,7 @@ export function useMermaidDocument({
         })
       }
     },
-    [commitHistory, handleTextChange, updateDirtyState],
-  )
-
-  const handleSave = useCallback(async () => {
-    const documentId = liveIdRef.current
-    if (!documentId) return
-    return queueDocumentSave(documentId, async (document) => {
-      try {
-        const response = await api.saveMermaidFile({
-          path: document.path,
-          name: document.name.trim() || undefined,
-          contents: text,
-        })
-        // Completion belongs to the tab and source captured before the native call.
-        captureIntoCache()
-        const cache = readCache(documentId)
-        if (cache) {
-          writeCache(documentId, { ...cache, persistedText: text })
-          const stillDirty = cache.history.text !== text
-          patchDocument(documentId, { dirty: stillDirty })
-          relocateDocument(documentId, response.path)
-          if (liveIdRef.current === documentId) {
-            persistedTextRef.current = text
-            updateDirtyState(historyRef.current.text)
-            setMessage(`Saved ${baseName(response.path)}.${stillDirty ? ' Newer changes remain unsaved.' : ''}`)
-            if (!stillDirty) showSaveFeedback('mermaid')
-          }
-        }
-        refreshRecents()
-        refreshProjectFiles()
-      } catch (error_) {
-        if (liveIdRef.current === documentId && errorMessage(error_, '') !== 'Save cancelled') {
-          setMessage(errorMessage(error_, 'Unable to save Mermaid file.'))
-        }
-      }
-    })
-  }, [captureIntoCache, patchDocument, queueDocumentSave, readCache, refreshProjectFiles, refreshRecents, relocateDocument, showSaveFeedback, text, updateDirtyState, writeCache])
-
-  const handleRename = useCallback(
-    async (nextName: string) => {
-      const documentId = liveIdRef.current
-      if (!documentId) return
-      const currentPath = pathRef.current
-      if (!currentPath) {
-        setDocument(null, nextName)
-        return
-      }
-      try {
-        const nextPath = await api.renameFile(currentPath, nextName)
-        relocateDocument(documentId, nextPath)
-        if (liveIdRef.current === documentId) setMessage(`Renamed to ${baseName(nextPath)}.`)
-        refreshRecents()
-        refreshProjectFiles()
-      } catch (error_) {
-        if (liveIdRef.current === documentId) setMessage(errorMessage(error_, 'Unable to rename file.'))
-        throw error_
-      }
-    },
-    [refreshProjectFiles, refreshRecents, relocateDocument, setDocument],
+    [commitHistory, handleTextChange],
   )
 
   const highlightTokenRef = useRef(0)
@@ -476,10 +348,7 @@ export function useMermaidDocument({
   }, [error, name, path, text, title])
 
   return {
-    path,
-    name,
     message,
-    dirty,
     text,
     title,
     diagramType,
@@ -499,12 +368,9 @@ export function useMermaidDocument({
     assistantEditor,
     loadDocument,
     releaseDocument,
-    relocateDocument,
     prepareConversion,
     handleTextChange,
     handleKeyDown,
-    handleSave,
-    handleRename,
     handleExportPng,
   }
 }

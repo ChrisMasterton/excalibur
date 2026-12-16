@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { SidebarPanel } from '../components/Sidebar'
-import type { DiagramKind } from '../types'
 import { readPreference, writePreference } from '../lib/preferences'
 
 const SIDEBAR_PANEL_KEY = 'excalibur.sidebar.panel'
@@ -23,7 +22,7 @@ function readStoredFlag(key: string, fallback: boolean) {
 
 /** Which workspace is on screen plus the shell's remembered chrome state. */
 export function useAppLayout() {
-  const [workspace, setWorkspace] = useState<DiagramKind>('excalidraw')
+  const [focused, setFocused] = useState(false)
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
   const [sidebarPanel, setSidebarPanel] = useState<SidebarPanel>(() =>
     readPreference(SIDEBAR_PANEL_KEY) === 'projects' ? 'projects' : 'recent',
@@ -37,12 +36,6 @@ export function useAppLayout() {
   )
   const [isAssistantOpen, setIsAssistantOpen] = useState(() => readStoredFlag(ASSISTANT_OPEN_KEY, false))
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
-  const workspaceRef = useRef(workspace)
-
-  useEffect(() => {
-    workspaceRef.current = workspace
-  }, [workspace])
-
   useEffect(() => {
     writePreference(SIDEBAR_PANEL_KEY, sidebarPanel)
   }, [sidebarPanel])
@@ -63,9 +56,6 @@ export function useAppLayout() {
     writePreference(ASSISTANT_OPEN_KEY, String(isAssistantOpen))
   }, [isAssistantOpen])
 
-  /** The workspace as of right now, for callbacks that must not close over stale state. */
-  const getWorkspace = useCallback(() => workspaceRef.current, [])
-
   const toggleMermaidEditor = useCallback(() => setIsMermaidEditorCollapsed((current) => !current), [])
   const toggleAssistant = useCallback(() => setIsAssistantOpen((current) => !current), [])
   const closeAssistant = useCallback(() => setIsAssistantOpen(false), [])
@@ -73,9 +63,8 @@ export function useAppLayout() {
   const closeSettings = useCallback(() => setIsSettingsOpen(false), [])
 
   return {
-    workspace,
-    setWorkspace,
-    getWorkspace,
+    focused,
+    setFocused,
     isSidebarCollapsed,
     setIsSidebarCollapsed,
     sidebarPanel,

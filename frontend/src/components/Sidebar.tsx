@@ -1,12 +1,10 @@
 import { useRef } from 'react'
 import type { PointerEvent as ReactPointerEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react'
-import type { DiagramKind } from '../types'
 import {
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MIN_WIDTH,
   SIDEBAR_MAX_WIDTH,
 } from '../hooks/useAppLayout'
-import { Icon } from './Icon'
 import { IconButton } from './IconButton'
 
 export type SidebarPanel = 'recent' | 'projects'
@@ -14,21 +12,13 @@ export type SidebarPanel = 'recent' | 'projects'
 type SidebarProps = {
   collapsed: boolean
   onCollapsedChange: (collapsed: boolean) => void
-  workspace: DiagramKind
-  onWorkspaceChange: (workspace: DiagramKind) => void
   panel: SidebarPanel
   onPanelChange: (panel: SidebarPanel) => void
-  dirty: Record<DiagramKind, boolean>
   onOpenSettings: () => void
   width: number
   onWidthChange: (width: number) => void
   children: ReactNode
 }
-
-const WORKSPACES: Array<{ kind: DiagramKind; label: string; icon: 'pen' | 'branch' }> = [
-  { kind: 'excalidraw', label: 'Excalidraw', icon: 'pen' },
-  { kind: 'mermaid', label: 'Mermaid', icon: 'branch' },
-]
 
 const PANELS: Array<{ id: SidebarPanel; label: string }> = [
   { id: 'recent', label: 'Recent' },
@@ -38,11 +28,8 @@ const PANELS: Array<{ id: SidebarPanel; label: string }> = [
 export function Sidebar({
   collapsed,
   onCollapsedChange,
-  workspace,
-  onWorkspaceChange,
   panel,
   onPanelChange,
-  dirty,
   onOpenSettings,
   width,
   onWidthChange,
@@ -79,11 +66,12 @@ export function Sidebar({
         type="button"
         aria-expanded={!collapsed}
         aria-label="Show sidebar"
+        tabIndex={collapsed ? 0 : -1}
         onClick={() => onCollapsedChange(false)}
       >
         Show sidebar
       </button>
-      <aside className="sidebar" aria-hidden={collapsed}>
+      <aside className="sidebar" aria-hidden={collapsed} inert={collapsed}>
         <div className="brand-row">
           <div className="brand">
             <div className="brand-title">Excalibur</div>
@@ -99,23 +87,6 @@ export function Sidebar({
               onClick={() => onCollapsedChange(true)}
             />
           </div>
-        </div>
-
-        <div className="tab-buttons" role="tablist" aria-label="Workspace">
-          {WORKSPACES.map((item) => (
-            <button
-              key={item.kind}
-              type="button"
-              role="tab"
-              aria-selected={workspace === item.kind}
-              className={`tab-button${workspace === item.kind ? ' active' : ''}`}
-              onClick={() => onWorkspaceChange(item.kind)}
-            >
-              <Icon name={item.icon} size={16} />
-              <span>{item.label}</span>
-              {dirty[item.kind] ? <span className="dirty-dot" title="Unsaved changes" /> : null}
-            </button>
-          ))}
         </div>
 
         <div className="sidebar-panels">

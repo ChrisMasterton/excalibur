@@ -19,7 +19,7 @@ type UseDocumentActionsOptions = {
   setDocumentMode: (id: string, mode: DocumentMode) => void
   findByPath: (path: string) => OpenDocument | null
   readExcalidrawCache: (id: string) => ExcalidrawDocumentCache | null
-  writeExcalidrawCache: (id: string, cache: ExcalidrawDocumentCache) => void
+  writeExcalidrawCache: (id: string, cache: Pick<ExcalidrawDocumentCache, 'scene' | 'viewport'>) => void
 }
 
 /**
@@ -96,8 +96,6 @@ export function useDocumentActions({
       const cache = readExcalidrawCache(existing.id)
       writeExcalidrawCache(existing.id, {
         scene,
-        persistedScene: cache?.persistedScene ?? null,
-        saveDirectory: cache?.saveDirectory ?? null,
         // The tab is already on screen; leave it looking where it was.
         viewport: cache?.viewport ?? null,
       })
@@ -113,6 +111,7 @@ export function useDocumentActions({
     const recovered = createDocumentFrom({
       kind: 'excalidraw',
       path: recoverableAutosave.path,
+      revision: recoverableAutosave.revision,
       name: recoverableAutosave.name,
       dirty: true,
       mode: 'edit',

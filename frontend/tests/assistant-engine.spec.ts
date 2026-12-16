@@ -812,9 +812,9 @@ async function findPaint(page: Page, rgb: [number, number, number]) {
 }
 
 async function readAutosavedElements(page: Page) {
-  return page.evaluate(() => {
-    const raw = window.localStorage.getItem('excalibur.excalidraw.autosave.current')
-    return raw ? (JSON.parse(JSON.parse(raw).contents).elements as unknown[]) : null
+  return page.evaluate(async () => {
+    const raw = (await import('/src/lib/autosave.ts')).canvasBackup.current
+    return raw ? (JSON.parse(raw.contents).elements as unknown[]) : null
   })
 }
 
@@ -854,8 +854,8 @@ test.describe('canvas', () => {
 
     const check = await page.evaluate(async () => {
       const h = window.harness
-      const raw = window.localStorage.getItem('excalibur.excalidraw.autosave.current')!
-      const elements = JSON.parse(JSON.parse(raw).contents).elements
+      const raw = (await import('/src/lib/autosave.ts')).canvasBackup.current!
+      const elements = JSON.parse(raw.contents).elements
       const signIn = elements.find((element: { backgroundColor: string }) => element.backgroundColor === '#ff00ff')
       const attached = h.arrows(elements).filter(
         (arrow) => arrow.startBinding?.elementId === signIn.id || arrow.endBinding?.elementId === signIn.id,

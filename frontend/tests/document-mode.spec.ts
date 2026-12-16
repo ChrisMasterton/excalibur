@@ -1,3 +1,4 @@
+import { newDocument } from './support'
 import { expect, test, type Page } from '@playwright/test'
 import { enterEditMode, installTauriMock, seedBackend, setDocumentName, type MockSeed } from './support'
 
@@ -170,7 +171,7 @@ test('opens a project file in view mode and toggles back to editing per tab', as
 test('a Mermaid conversion still starts in edit mode', async ({ page }) => {
   await page.goto('/')
 
-  await page.getByRole('tab', { name: 'Mermaid' }).click()
+  await newDocument(page, 'Mermaid')
   await setDocumentName(page, 'Mermaid', 'converted')
   await page.locator('.mermaid-editor textarea').fill('flowchart TD\n  A[User] --> B[Order]')
   await page.getByRole('button', { name: 'Convert to Excalidraw' }).click()

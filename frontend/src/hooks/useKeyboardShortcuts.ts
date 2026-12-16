@@ -12,9 +12,8 @@ type UseKeyboardShortcutsOptions = {
   onClearHighlight: () => void
   /** Cmd/Ctrl+Shift+E flips the active tab between editing and viewing. */
   onToggleMode: () => void
-  onSaveExcalidraw: () => void
+  onSave: () => void
   onOpenExcalidraw: () => void
-  onSaveMermaid: () => void
   onOpenMermaid: () => void
 }
 
@@ -28,9 +27,8 @@ export function useKeyboardShortcuts({
   openSettings,
   onClearHighlight,
   onToggleMode,
-  onSaveExcalidraw,
+  onSave,
   onOpenExcalidraw,
-  onSaveMermaid,
   onOpenMermaid,
 }: UseKeyboardShortcutsOptions) {
   useEffect(() => {
@@ -86,11 +84,7 @@ export function useKeyboardShortcuts({
       }
       if (key === 's') {
         event.preventDefault()
-        if (workspace === 'excalidraw') {
-          onSaveExcalidraw()
-        } else {
-          onSaveMermaid()
-        }
+        onSave()
       } else if (key === 'o') {
         event.preventDefault()
         if (workspace === 'excalidraw') {
@@ -110,8 +104,7 @@ export function useKeyboardShortcuts({
     onClearHighlight,
     onOpenExcalidraw,
     onOpenMermaid,
-    onSaveExcalidraw,
-    onSaveMermaid,
+    onSave,
     onToggleMode,
     openSettings,
     workspace,

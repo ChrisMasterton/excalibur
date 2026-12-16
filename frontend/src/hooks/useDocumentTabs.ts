@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef } from 'react'
 import {
   documentDisplayName,
   readStoredOpenDocuments,
-  readRecoveryDocuments,
   type DocumentPatch,
   type NewDocumentInput,
 } from './useOpenDocuments'
@@ -25,7 +24,6 @@ type OpenPathOptions = { trackRecent?: boolean; activate?: boolean }
 type UseDocumentTabsOptions = {
   excalidraw: ExcalidrawDocumentApi
   mermaid: MermaidDocumentApi
-  setWorkspace: (kind: DiagramKind) => void
   notify: (message: string) => void
   refreshRecents: () => void
   /** The tab list and the store behind it (`useOpenDocuments`). */
@@ -39,7 +37,7 @@ type UseDocumentTabsOptions = {
   findPristineDocument: (kind?: DiagramKind) => OpenDocument | null
   patchDocument: (id: string | null, patch: DocumentPatch) => void
   closeDocuments: (ids: string[]) => OpenDocument | null
-  reportRecoveryError: (message: string) => void
+  readRecoveryDocuments: () => NewDocumentInput[]
   persistSession: () => void
   discardRecovery: () => boolean
   startRecoveryTracking: () => void
@@ -56,7 +54,6 @@ export type DocumentTabsApi = ReturnType<typeof useDocumentTabs>
 export function useDocumentTabs({
   excalidraw,
   mermaid,
-  setWorkspace,
   notify,
   refreshRecents,
   documents,
@@ -71,13 +68,13 @@ export function useDocumentTabs({
   closeDocuments,
   setActiveId,
   startRecoveryTracking,
-  reportRecoveryError,
+  readRecoveryDocuments,
   persistSession,
   discardRecovery,
 }: UseDocumentTabsOptions) {
-  const lastActiveByKindRef = useRef<Record<DiagramKind, string | null>>({ excalidraw: null, mermaid: null })
   const pendingOpenFiles = useRef<string[]>([])
   const hasRestoredDocumentsRef = useRef(false)
+  const activated = useRef(false)
   const startedRestoreRef = useRef(false)
 
   const {
@@ -104,10 +101,9 @@ export function useDocumentTabs({
       if (!document) {
         return
       }
+      activated.current = true
       snapshotLiveDocuments()
       setActiveId(id)
-      lastActiveByKindRef.current[document.kind] = id
-      setWorkspace(document.kind)
       if (document.kind === 'excalidraw') {
         loadExcalidrawDocument(document, message)
       } else {
@@ -119,7 +115,6 @@ export function useDocumentTabs({
       loadExcalidrawDocument,
       loadMermaidDocument,
       setActiveId,
-      setWorkspace,
       snapshotLiveDocuments,
     ],
   )
@@ -159,9 +154,6 @@ export function useDocumentTabs({
       }
       releaseExcalidrawDocument(pristine.id)
       releaseMermaidDocument(pristine.id)
-      if (lastActiveByKindRef.current[pristine.kind] === pristine.id) {
-        lastActiveByKindRef.current[pristine.kind] = null
-      }
       return replaceDocument(pristine.id, input)
     },
     [
@@ -224,19 +216,6 @@ export function useDocumentTabs({
     [notify, openDiagramPath],
   )
 
-  const handleWorkspaceChange = useCallback(
-    (kind: DiagramKind) => {
-      const openList = getDocuments()
-      const preferredId = lastActiveByKindRef.current[kind]
-      const target =
-        openList.find((document) => document.id === preferredId && document.kind === kind) ??
-        [...openList].reverse().find((document) => document.kind === kind) ??
-        createDocument(kind)
-      activateDocument(target.id)
-    },
-    [activateDocument, createDocument, getDocuments],
-  )
-
   const closeDocumentIds = useCallback(
     (ids: string[]) => {
       const closing = ids
@@ -263,9 +242,6 @@ export function useDocumentTabs({
       for (const document of closing) {
         detachExcalidrawDocument(document)
         releaseMermaidDocument(document.id)
-        if (lastActiveByKindRef.current[document.kind] === document.id) {
-          lastActiveByKindRef.current[document.kind] = null
-        }
       }
 
       const nextActive = closeDocuments(closing.map((document) => document.id))
@@ -352,12 +328,7 @@ export function useDocumentTabs({
   /** Reopens last session's tabs, then whatever file the OS asked us to open. */
   const restoreStartupDocuments = useCallback(async () => {
     const stored = readStoredOpenDocuments()
-    let recovery: NewDocumentInput[] = []
-    let recoveryReadable = true
-    try { recovery = readRecoveryDocuments() } catch (error) {
-      recoveryReadable = false
-      reportRecoveryError(errorMessage(error, 'Unable to read document recovery. Stored data has been retained.'))
-    }
+    const recovery = readRecoveryDocuments()
     const loaded = await Promise.all(
       stored.documents.map(async (entry) => {
         try {
@@ -374,11 +345,24 @@ export function useDocumentTabs({
         }
       }),
     )
-    const restored = loaded.map((item) => (item ? openDocument(item.input) : null))
+    const claimed = new Set<NewDocumentInput>()
+    const restored = loaded.map(item => {
+      if (!item) return null
+      const { input } = item
+      const open = input.path && findByPath(input.path)
+      if (open) return open
+      claimed.add(input)
+      return openDocument(input)
+    })
     for (const input of recovery) {
-      if (!input.path || !restored.some(document => document?.path === input.path)) restored.push(openDocument(input))
+      if (claimed.has(input)) continue
+      // Preserve competing drafts without giving two tabs ownership of a path.
+      const duplicate = input.path && findByPath(input.path)
+      restored.push(openDocument(duplicate
+        ? { ...input, name: (input.name || 'Draft') + ' recovered', path: null, revision: undefined }
+        : input))
     }
-    if (recoveryReadable) startRecoveryTracking()
+    startRecoveryTracking()
     const target =
       restored[stored.activeIndex] ?? restored.find((document): document is OpenDocument => Boolean(document)) ?? null
 
@@ -389,13 +373,14 @@ export function useDocumentTabs({
     startupPaths.push(...pendingOpenFiles.current)
     pendingOpenFiles.current = []
     hasRestoredDocumentsRef.current = true
-    activateDocument((target ?? createDocument('excalidraw')).id)
+    if (!activated.current) activateDocument((target ?? createDocument('excalidraw')).id)
+    else persistSession()
     for (const path of new Set(startupPaths)) {
       const kind = isDiagramPath(path)
       if (!kind) continue
       try { await openDiagramPath(kind, path) } catch (error) { notify(errorMessage(error, `Unable to open ${path}.`)) }
     }
-  }, [activateDocument, createDocument, notify, openDiagramPath, openDocument, reportRecoveryError, startRecoveryTracking])
+  }, [activateDocument, createDocument, findByPath, notify, openDiagramPath, openDocument, persistSession, readRecoveryDocuments, startRecoveryTracking])
 
   useEffect(() => {
     if (startedRestoreRef.current) {
@@ -441,7 +426,6 @@ export function useDocumentTabs({
     openLoadedFile,
     openDiagramPath,
     openDiagram,
-    handleWorkspaceChange,
     closeDocumentIds,
     closeOtherDocuments,
     closeAllDocuments,

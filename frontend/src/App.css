@@ -130,9 +130,7 @@
   pointer-events: none;
   transform: translateX(-100%);
   white-space: nowrap;
-  transition: color var(--motion-fast) var(--ease-standard),
-    opacity var(--motion-standard) var(--ease-out),
-    transform var(--motion-spatial) var(--ease-out);
+  transition: opacity var(--motion-standard) var(--ease-out);
 }
 
 .sidebar-collapsed .workspace {
@@ -341,49 +339,6 @@
   border-color: transparent;
 }
 
-/* Workspace switch ---------------------------------------------------------- */
-
-.tab-buttons {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.tab-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid rgba(254, 247, 232, 0.3);
-  background: transparent;
-  color: inherit;
-  font-weight: 600;
-  font-size: 14px;
-  cursor: pointer;
-  position: relative;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transform: scale(1);
-  transition: background-color var(--motion-fast) var(--ease-standard),
-    border-color var(--motion-fast) var(--ease-standard),
-    color var(--motion-fast) var(--ease-standard),
-    transform var(--motion-fast) var(--ease-out);
-}
-
-.tab-button.active {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-color: transparent;
-}
-
-.tab-button:active {
-  transform: scale(0.97);
-}
-
 .dirty-dot {
   display: inline-block;
   width: 8px;
@@ -392,19 +347,6 @@
   background: var(--accent);
   box-shadow: 0 0 0 2px rgba(13, 15, 18, 0.25);
   flex: none;
-}
-
-.tab-button .dirty-dot {
-  position: absolute;
-  top: 7px;
-  right: 7px;
-  width: 7px;
-  height: 7px;
-}
-
-.tab-button.active .dirty-dot {
-  background: var(--accent-ink);
-  box-shadow: none;
 }
 
 /* Recent / Projects --------------------------------------------------------- */
@@ -936,7 +878,21 @@
 
 /* Document tabs ------------------------------------------------------------- */
 
+.document-bar {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding-bottom: 6px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.document-bar > button { flex: none; }
+.is-focused .sidebar-return, .is-focused .docked-panel { display: none; }
+.app-shell.is-focused .workspace { padding-inline: 16px; }
+
 .document-tabs {
+  flex: 1;
   display: flex;
   align-items: stretch;
   gap: 4px;
@@ -945,20 +901,12 @@
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
-  padding-bottom: 6px;
-  margin-bottom: 10px;
-  border-bottom: 1px solid var(--line);
 }
 
 .document-tabs-actions {
   display: flex;
   align-items: center;
   flex: none;
-  margin-left: auto;
-  position: sticky;
-  right: 0;
-  padding-left: 6px;
-  background: linear-gradient(to right, transparent, var(--paper) 6px);
 }
 
 .document-tabs-close-all {
@@ -969,7 +917,7 @@
   display: flex;
   align-items: center;
   flex: none;
-  max-width: 220px;
+  max-width: min(220px, 100%);
   padding-right: 2px;
   border: 1px solid transparent;
   border-radius: 10px;
@@ -1277,7 +1225,6 @@
 }
 
 .icon-button:focus-visible,
-.tab-button:focus-visible,
 .panel-tab:focus-visible,
 .file-row-main:focus-visible,
 .project-toggle:focus-visible,
@@ -1456,7 +1403,6 @@
 
 /* A "Find in project" hit, marked on the rendered Mermaid node. Mermaid styles
    its own shapes from an id-scoped <style> block, so these have to shout. */
-.diagram .symbol-highlight,
 .diagram .symbol-highlight rect,
 .diagram .symbol-highlight circle,
 .diagram .symbol-highlight ellipse,
@@ -1471,8 +1417,8 @@
 .diagram .symbol-highlight tspan,
 .diagram text.symbol-highlight,
 .diagram tspan.symbol-highlight {
-  fill: var(--highlight-stroke) !important;
-  font-weight: 700;
+  stroke: none !important;
+  fill: var(--ink) !important;
 }
 
 .diagram .symbol-highlight {
@@ -1578,7 +1524,7 @@
 /* References panel ---------------------------------------------------------- */
 
 .references-panel {
-  width: 268px;
+  width: clamp(210px, 25%, 300px);
 }
 
 .references-body {
@@ -1616,7 +1562,7 @@
 /* Assistant panel ----------------------------------------------------------- */
 
 .assistant-panel {
-  width: 340px;
+  width: clamp(300px, 32%, 380px);
 }
 
 .assistant-scroll {
@@ -2125,15 +2071,9 @@
 /* Hover / motion ------------------------------------------------------------ */
 
 @media (hover: hover) and (pointer: fine) {
-  .sidebar-return:hover {
+  .sidebar-collapsed .sidebar-return:hover {
     color: var(--accent-ink);
     transform: translateX(0);
-  }
-
-  .tab-button:hover {
-    background: var(--accent);
-    color: var(--accent-ink);
-    border-color: transparent;
   }
 
   .panel-tab:hover {
@@ -2208,7 +2148,6 @@
   .sidebar-return,
   .file-row,
   .document-tab,
-  .tab-button,
   .panel-tab,
   .icon-button,
   .editable-title,
@@ -2241,10 +2180,12 @@
   }
 
   .app-shell.sidebar-collapsed {
+    grid-template-rows: minmax(100vh, auto);
     grid-template-columns: 1fr;
   }
 
   .sidebar {
+    overflow-y: auto;
     height: auto;
     max-height: 50vh;
     width: 100%;
@@ -2295,6 +2236,15 @@
   .mermaid-grid {
     grid-template-columns: 1fr;
     grid-template-rows: minmax(200px, 1fr) minmax(260px, 1.4fr);
+  }
+
+  .mermaid-grid.editor-collapsed {
+    grid-template-rows: 1fr;
+    min-height: max(300px, 55vh);
+  }
+
+  .mermaid-grid:not(.editor-collapsed) {
+    min-height: 476px;
   }
 
   .canvas-frame {
@@ -2462,4 +2412,16 @@ dialog::backdrop { background: rgb(0 0 0 / 32%); }
 fieldset.settings-fields { display: grid; gap: 18px; border: 0; margin: 0; padding: 0; min-width: 0; }
 dialog.board { width: calc(100vw - 48px); height: calc(100vh - 48px); }
 
-.app-alert { position: fixed; left: 24px; right: 24px; bottom: 20px; z-index: 50; padding: 12px 16px; border: 1px solid var(--danger); border-radius: 8px; background: var(--paper); color: var(--danger); box-shadow: 0 4px 20px rgb(0 0 0 / 20%); }
+.alerts { position: fixed; left: 24px; right: 24px; bottom: 20px; z-index: 50; display: grid; gap: 8px; max-height: 40vh; overflow: auto; }
+.app-alert { overflow-wrap: anywhere; padding: 12px 16px; border: 1px solid var(--danger); border-radius: 8px; background: var(--paper); color: var(--danger); box-shadow: 0 4px 20px rgb(0 0 0 / 20%); }
+
+
+.app-alert button {
+  margin-inline-start: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: white;
+  color: var(--ink);
+  cursor: pointer;
+}

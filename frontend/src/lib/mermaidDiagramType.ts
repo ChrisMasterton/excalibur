@@ -11,29 +11,9 @@
  * live editor agree on the normalized names ("flowchart", "er", "sequence", ...).
  */
 
-const DIAGRAM_TYPE_KEYWORDS: Record<string, string> = {
-  flowchart: 'flowchart',
-  graph: 'flowchart',
-  sequenceDiagram: 'sequence',
-  classDiagram: 'class',
-  'classDiagram-v2': 'class',
-  erDiagram: 'er',
-  stateDiagram: 'state',
-  'stateDiagram-v2': 'state',
-  gantt: 'gantt',
-  pie: 'pie',
-  mindmap: 'mindmap',
-  journey: 'journey',
-  timeline: 'timeline',
-  gitGraph: 'git',
-  quadrantChart: 'quadrant',
-  requirementDiagram: 'requirement',
-  C4Context: 'c4',
-  C4Container: 'c4',
-  C4Component: 'c4',
-  C4Dynamic: 'c4',
-  C4Deployment: 'c4',
-}
+import keywords from '../data/diagramTypes.json'
+
+const types = new Map(Object.entries(keywords))
 
 export function parseMermaidDiagramType(source: string): string | null {
   let lines = source.replace(/^\uFEFF/, '').split(/\r?\n/)
@@ -50,7 +30,7 @@ export function parseMermaidDiagramType(source: string): string | null {
       continue
     }
     const keyword = /^[A-Za-z0-9-]+/.exec(trimmed)?.[0] ?? ''
-    return DIAGRAM_TYPE_KEYWORDS[keyword] ?? null
+    return types.get(keyword) ?? null
   }
   return null
 }

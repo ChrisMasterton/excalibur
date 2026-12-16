@@ -1,3 +1,4 @@
+import { newDocument } from './support'
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import {
@@ -23,14 +24,14 @@ async function emitCloseRequest(page: Page) {
 }
 
 async function convertMermaid(page: Page, name: string) {
-  await page.getByRole('tab', { name: 'Mermaid' }).click()
+  if (!await page.getByRole('textbox', { name: 'Mermaid source' }).isVisible()) await newDocument(page, 'Mermaid')
   const title = page.getByRole('button', { name: 'Mermaid document name' })
   if ((await title.textContent())?.trim() !== name) {
     await setDocumentName(page, 'Mermaid', name)
   }
   await page.locator('.mermaid-editor textarea').fill(mermaidSource)
   await page.getByRole('button', { name: 'Convert to Excalidraw' }).click()
-  await expect(page.getByRole('tab', { name: 'Excalidraw' })).toHaveClass(/active/)
+  await expect(page.locator('.document-tab.is-active .icon-pen')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Excalidraw document name' })).toHaveText(name)
   await expect(page.getByTestId('excalidraw-path')).toHaveText('Not saved yet')
 }
@@ -47,17 +48,17 @@ type SceneElement = {
 }
 
 async function readAutosavedScene(page: Page) {
-  await expect.poll(async () => page.evaluate(() => {
-    const raw = window.localStorage.getItem('excalibur.excalidraw.autosave.current')
+  await expect.poll(async () => page.evaluate(async () => {
+    const raw = (await import('/src/lib/autosave.ts')).canvasBackup.current
     if (!raw) {
       return 0
     }
-    const scene = JSON.parse(JSON.parse(raw).contents)
+    const scene = JSON.parse(raw.contents)
     return scene.elements.length
   })).toBeGreaterThan(0)
-  return await page.evaluate(() => {
-    const raw = window.localStorage.getItem('excalibur.excalidraw.autosave.current')
-    return JSON.parse(JSON.parse(raw!).contents) as { elements: SceneElement[] }
+  return await page.evaluate(async () => {
+    const raw = (await import('/src/lib/autosave.ts')).canvasBackup.current
+    return JSON.parse(raw!.contents) as { elements: SceneElement[] }
   })
 }
 
@@ -123,7 +124,7 @@ test('sizes converted labels so they fit inside their containers', async ({ page
 test('shows the Mermaid frontmatter title and uses it to name the conversion', async ({ page }) => {
   await page.goto('/')
 
-  await page.getByRole('tab', { name: 'Mermaid' }).click()
+  await newDocument(page, 'Mermaid')
   await expect(page.getByTestId('mermaid-subtitle')).toHaveCount(0)
 
   await page.locator('.mermaid-editor textarea').fill(`---\ntitle: "Smoke: flow"\n---\n${mermaidSource}`)
@@ -137,13 +138,13 @@ test('shows the Mermaid frontmatter title and uses it to name the conversion', a
   await expect(page.locator('.zoom-pan-percent')).not.toHaveText(zoomedLabel ?? '')
 
   await page.getByRole('button', { name: 'Convert to Excalidraw' }).click()
-  await expect(page.getByRole('tab', { name: 'Excalidraw' })).toHaveClass(/active/)
+  await expect(page.locator('.document-tab.is-active .icon-pen')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Excalidraw document name' })).toHaveText('Smoke flow')
 
   await page.getByRole('button', { name: 'Fit to window' }).click()
-  await expect.poll(async () => page.evaluate(() => {
-    const raw = window.localStorage.getItem('excalibur.excalidraw.autosave.current')
-    return raw ? JSON.parse(JSON.parse(raw).contents).elements.length : 0
+  await expect.poll(async () => page.evaluate(async () => {
+    const raw = (await import('/src/lib/autosave.ts')).canvasBackup.current
+    return raw ? JSON.parse(raw.contents).elements.length : 0
   })).toBeGreaterThan(0)
   await expect(page.getByText('Nothing on the canvas to fit yet.')).toHaveCount(0)
 })
@@ -151,7 +152,7 @@ test('shows the Mermaid frontmatter title and uses it to name the conversion', a
 test('edits global settings and applies zoom speed to the Mermaid preview', async ({ page }) => {
   await page.goto('/')
 
-  await page.getByRole('tab', { name: 'Mermaid' }).click()
+  await newDocument(page, 'Mermaid')
   await page.locator('.mermaid-editor textarea').fill(mermaidSource)
   await expect(page.locator('.zoom-pan-percent')).toBeVisible()
 
@@ -212,7 +213,7 @@ test('warns before exiting from a native close request with unsaved Excalidraw c
   await page.goto('/')
 
   // Save the Mermaid source first so only the converted drawing is dirty.
-  await page.getByRole('tab', { name: 'Mermaid' }).click()
+  await newDocument(page, 'Mermaid')
   await setDocumentName(page, 'Mermaid', 'close-warning')
   await page.locator('.mermaid-editor textarea').fill(mermaidSource)
   await page.locator('.workspace-panel:not([hidden])').getByRole('button', { name: /^Save$/ }).click()
@@ -237,7 +238,7 @@ test('warns before exiting from a native close request with unsaved Excalidraw c
 test('shows compositor-safe Save feedback after saving Mermaid text', async ({ page }) => {
   await page.goto('/')
 
-  await page.getByRole('tab', { name: 'Mermaid' }).click()
+  await newDocument(page, 'Mermaid')
   await setDocumentName(page, 'Mermaid', 'pulse-flow')
   await page.locator('.mermaid-editor textarea').fill(mermaidSource)
 
@@ -314,10 +315,10 @@ test('uses explicit motion properties and honors reduced motion', async ({ page 
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
 
-  const tabButton = page.getByRole('tab', { name: 'Mermaid' })
+  const tabButton = page.getByRole('button', { name: 'New', exact: true })
   await expect(tabButton).not.toHaveCSS('transition-property', 'all')
   await expect(tabButton).toHaveCSS('transition-duration', '0.001s')
-  await tabButton.click()
+  await newDocument(page, 'Mermaid')
 
   await page.getByRole('button', { name: 'Hide sidebar' }).click()
   await expect(page.locator('.sidebar')).toHaveCSS('transition-duration', '0.001s')
@@ -379,22 +380,22 @@ test('imports dropped image files into the Excalidraw canvas', async ({ page }) 
 
   await expect(page.getByText('Imported badge.png.')).toBeVisible()
 
-  await expect.poll(async () => page.evaluate(() => {
-    const raw = window.localStorage.getItem('excalibur.excalidraw.autosave.current')
+  await expect.poll(async () => page.evaluate(async () => {
+    const raw = (await import('/src/lib/autosave.ts')).canvasBackup.current
     if (!raw) {
       return 0
     }
-    const autosave = JSON.parse(raw)
+    const autosave = raw
     const scene = JSON.parse(autosave.contents)
     return scene.elements.filter((element) => element.type === 'image' && element.isDeleted !== true).length
   })).toBe(1)
 
-  const imported = await page.evaluate(() => {
-    const raw = window.localStorage.getItem('excalibur.excalidraw.autosave.current')
+  const imported = await page.evaluate(async () => {
+    const raw = (await import('/src/lib/autosave.ts')).canvasBackup.current
     if (!raw) {
       throw new Error('Missing autosave')
     }
-    const autosave = JSON.parse(raw)
+    const autosave = raw
     const scene = JSON.parse(autosave.contents)
     const imageElement = scene.elements.find((element) => element.type === 'image')
     const file = imageElement ? scene.files[imageElement.fileId] : null
@@ -505,7 +506,7 @@ test('opens every diagram in a project as tabs without filling the recent list',
 test('prompts before closing a tab with unsaved changes', async ({ page }) => {
   await page.goto('/')
 
-  await page.getByRole('tab', { name: 'Mermaid' }).click()
+  await newDocument(page, 'Mermaid')
   await setDocumentName(page, 'Mermaid', 'closing-flow')
   await page.locator('.mermaid-editor textarea').fill(mermaidSource)
   const tab = page.locator('.document-tab', { hasText: 'closing-flow' })
@@ -589,14 +590,14 @@ test('switches and closes tabs from the keyboard', async ({ page }) => {
 test('keeps each Excalidraw tab on its own scene when switching', async ({ page }) => {
   await page.goto('/')
 
-  await page.getByRole('tab', { name: 'Mermaid' }).click()
+  await newDocument(page, 'Mermaid')
   await setDocumentName(page, 'Mermaid', 'alpha')
   await page.locator('.mermaid-editor textarea').fill('flowchart TD\n  A[One] --> B[Two]')
   await page.getByRole('button', { name: 'Convert to Excalidraw' }).click()
   await expect(page.getByRole('button', { name: 'Excalidraw document name' })).toHaveText('alpha')
   const alphaScene = await readAutosavedScene(page)
 
-  await page.getByRole('tab', { name: 'Mermaid' }).click()
+  await page.locator('.document-tab:not(:has(.icon-pen))').getByRole('tab').click()
   await setDocumentName(page, 'Mermaid', 'beta')
   await page.locator('.mermaid-editor textarea').fill(mermaidSource)
   await page.getByRole('button', { name: 'Convert to Excalidraw' }).click()
@@ -612,9 +613,9 @@ test('keeps each Excalidraw tab on its own scene when switching', async ({ page 
   await expect(page.getByRole('button', { name: 'Excalidraw document name' })).toHaveText('alpha')
   await expect
     .poll(async () =>
-      page.evaluate(() => {
-        const raw = window.localStorage.getItem('excalibur.excalidraw.autosave.current')
-        return raw ? JSON.parse(JSON.parse(raw).contents).elements.length : 0
+      page.evaluate(async () => {
+        const raw = (await import('/src/lib/autosave.ts')).canvasBackup.current
+        return raw ? JSON.parse(raw.contents).elements.length : 0
       }),
     )
     .toBe(alphaScene.elements.length)
@@ -622,9 +623,9 @@ test('keeps each Excalidraw tab on its own scene when switching', async ({ page 
   await page.locator('.document-tab:has(.icon-pen)', { hasText: 'beta' }).getByRole('tab').click()
   await expect
     .poll(async () =>
-      page.evaluate(() => {
-        const raw = window.localStorage.getItem('excalibur.excalidraw.autosave.current')
-        return raw ? JSON.parse(JSON.parse(raw).contents).elements.length : 0
+      page.evaluate(async () => {
+        const raw = (await import('/src/lib/autosave.ts')).canvasBackup.current
+        return raw ? JSON.parse(raw.contents).elements.length : 0
       }),
     )
     .toBe(betaScene.elements.length)
@@ -687,7 +688,7 @@ test('recovers an autosave backup into the tab that already has that file', asyn
   await page.addInitScript(
     ({ path, contents, backupContents }) => {
       window.__PLAYWRIGHT_TAURI_SEED__ = { files: { [path]: contents } }
-      window.localStorage.removeItem('excalibur.recoveryDocuments')
+      for (const key of Object.keys(localStorage)) if (key.startsWith('excalibur.recoveryDocuments')) localStorage.removeItem(key)
       window.localStorage.setItem(
         'excalibur.excalidraw.autosave.recovery',
         JSON.stringify({ contents: backupContents, path, name: 'recover', updatedAt: 1 }),

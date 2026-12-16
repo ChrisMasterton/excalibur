@@ -48,9 +48,9 @@ test('deleting the last element immediately after opening is saved', async ({ pa
 
 test('undo after opening a drawing only takes back the edit, and never reaches across tabs', async ({ page }) => {
   const live = () =>
-    page.evaluate(() => {
-      const raw = window.localStorage.getItem('excalibur.excalidraw.autosave.current')
-      return raw ? JSON.parse(JSON.parse(raw).contents).elements.filter((e: { isDeleted: boolean }) => !e.isDeleted).length : 0
+    page.evaluate(async () => {
+      const raw = (await import('/src/lib/autosave.ts')).canvasBackup.current
+      return raw ? JSON.parse(raw.contents).elements.filter((e: { isDeleted: boolean }) => !e.isDeleted).length : 0
     })
   const undo = page.locator('.canvas-frame').getByRole('button', { name: 'Undo' })
   await openProjectFile(page, 'Review', `${root}/drawing.excalidraw`)
@@ -223,7 +223,7 @@ test('recovery storage failures are visible and do not block editing', async ({ 
   await page.evaluate(() => {
     const write = Storage.prototype.setItem
     Storage.prototype.setItem = function (key, value) {
-      if (key === 'excalibur.recoveryDocuments') throw new DOMException('Quota exceeded', 'QuotaExceededError')
+      if (key.startsWith('excalibur.recoveryDocuments.')) throw new DOMException('Quota exceeded', 'QuotaExceededError')
       return write.call(this, key, value)
     }
   })
@@ -266,7 +266,7 @@ test('full browser storage preserves editing, file saves, and retrying persisten
   await expect(page.getByRole('alert')).toHaveCount(0)
   const stored = await page.evaluate(() => ({
     session: JSON.parse(localStorage.getItem('excalibur.openDocuments')!),
-    recovery: JSON.parse(localStorage.getItem('excalibur.recoveryDocuments')!),
+    recovery: Object.keys(localStorage).filter(k => k.startsWith('excalibur.recoveryDocuments.')).map(k => JSON.parse(localStorage[k])),
   }))
   expect(stored.session.documents.map((document: { path: string }) => document.path)).toEqual([`${root}/first.mmd`, `${root}/second.mmd`])
   expect(stored.recovery[0].mermaid.history.text).toBe(latest)
@@ -317,11 +317,11 @@ test('native exit with discard clears recovery and cancelled exit retains it', a
   await page.evaluate(() => window.__PLAYWRIGHT_SET_CONFIRM_RESULT__?.(false))
   await page.evaluate(() => window.__PLAYWRIGHT_EMIT_TAURI_EVENT__?.('tauri://close-requested'))
   expect((await getMockState(page)).exitCount).toBe(0)
-  expect(await page.evaluate(() => localStorage.getItem('excalibur.recoveryDocuments'))).toContain('Exit edit')
+  await expect.poll(() => page.evaluate(() => JSON.stringify(localStorage))).toContain('Exit edit')
   await page.evaluate(() => window.__PLAYWRIGHT_SET_CONFIRM_RESULT__?.(true))
   await page.evaluate(() => window.__PLAYWRIGHT_EMIT_TAURI_EVENT__?.('tauri://close-requested'))
   await expect.poll(async () => (await getMockState(page)).exitCount).toBe(1)
-  expect(await page.evaluate(() => localStorage.getItem('excalibur.recoveryDocuments'))).toBeNull()
+  expect(await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('excalibur.recoveryDocuments')))).toEqual([])
 })
 
 test('a dotted native folder drop and multiple diagram drops are all handled', async ({ page }) => {

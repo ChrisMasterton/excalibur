@@ -34,6 +34,9 @@ export type OpenDocument = {
   title?: string | null
   /** Normalized Mermaid diagram type, tracked live as the source changes. */
   diagramType?: string | null
+  saveError?: string
+  conflict?: boolean
+  saving?: boolean
   dirty: boolean
   /** `view` hides the editing chrome and turns clicks into symbol lookups. */
   mode: DocumentMode
@@ -59,6 +62,7 @@ export type ProjectFile = {
 }
 
 export type OpenFileResponse = {
+  revision?: string
   path: string
   name?: string | null
   /** Project metadata label, when the file belongs to a registered project. */
@@ -67,6 +71,7 @@ export type OpenFileResponse = {
 }
 
 export type SaveFileResponse = {
+  revision?: string
   path: string
 }
 
@@ -84,6 +89,7 @@ export type ExcalidrawData = {
 }
 
 export type ExcalidrawAutosave = {
+  revision?: string
   contents: string
   path: string | null
   name: string

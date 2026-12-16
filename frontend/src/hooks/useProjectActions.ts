@@ -1,16 +1,14 @@
 import { useCallback } from 'react'
 import type { SidebarPanel } from '../components/Sidebar'
 import type { DocumentTabsApi } from './useDocumentTabs'
-import type { ExcalidrawDocumentApi } from './useExcalidrawDocument'
-import type { MermaidDocumentApi } from './useMermaidDocument'
+import type { QueueFileAction } from '../lib/documentSession'
 import type { DocumentPatch } from './useOpenDocuments'
-import { baseName, isPathInDirectory } from '../lib/paths'
+import { baseName, fileStem, isPathInDirectory } from '../lib/paths'
 import { api, errorMessage } from '../lib/tauri'
 import type { DiagramKind, OpenDocument, OpenFileResponse, ProjectItem } from '../types'
 
 type UseProjectActionsOptions = {
-  excalidraw: ExcalidrawDocumentApi
-  mermaid: MermaidDocumentApi
+  queueFileAction: QueueFileAction
   tabs: DocumentTabsApi
   notify: (message: string) => void
   setSidebarPanel: (panel: SidebarPanel) => void
@@ -24,8 +22,7 @@ type UseProjectActionsOptions = {
 
 /** Adding, renaming, and filling projects, plus everything that moves a file on disk. */
 export function useProjectActions({
-  excalidraw,
-  mermaid,
+  queueFileAction,
   tabs,
   notify,
   setSidebarPanel,
@@ -37,9 +34,6 @@ export function useProjectActions({
   findByPath,
 }: UseProjectActionsOptions) {
   const { activateDocument, closeDocumentIds, openLoadedFile } = tabs
-  const { relocateDocument: relocateExcalidrawDocument } = excalidraw
-  const { relocateDocument: relocateMermaidDocument } = mermaid
-
   /** Opens every diagram in a project folder as a tab, without flooding Recent. */
   const handleOpenAllProjectFiles = useCallback(
     async (project: ProjectItem) => {
@@ -132,18 +126,21 @@ export function useProjectActions({
   const moveFileToProject = useCallback(
     async (path: string, project: ProjectItem) => {
       try {
-        const nextPath = await api.moveFileToProject(path, project.path)
         const document = findByPath(path)
-        if (document?.kind === 'excalidraw') relocateExcalidrawDocument(document.id, nextPath)
-        if (document?.kind === 'mermaid') relocateMermaidDocument(document.id, nextPath)
-        notify(`Moved ${baseName(nextPath)} to ${project.name}.`)
+        const move = async (current?: OpenDocument) => {
+          const nextPath = await api.moveFileToProject(current?.path ?? path, project.path)
+          if (current) patchDocument(current.id, { path: nextPath, name: fileStem(nextPath) })
+          notify(`Moved ${baseName(nextPath)} to ${project.name}.`)
+        }
+        if (document) await queueFileAction(document.id, move)
+        else await move()
         refreshRecents()
         refreshProjectFiles()
       } catch (error) {
         notify(errorMessage(error, 'Unable to move file.'))
       }
     },
-    [findByPath, notify, refreshProjectFiles, refreshRecents, relocateExcalidrawDocument, relocateMermaidDocument],
+    [findByPath, notify, refreshProjectFiles, refreshRecents, patchDocument, queueFileAction],
   )
 
   const moveFileToNewProject = useCallback(

@@ -10,6 +10,8 @@ import type {
 } from '../types'
 
 export type SaveFileRequest = {
+  expected_revision?: string
+  save_copy?: boolean
   path: string | null
   name?: string
   directory?: string | null

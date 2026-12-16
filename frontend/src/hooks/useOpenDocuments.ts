@@ -1,5 +1,7 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
-import { parseExcalidrawContents } from '../lib/documents'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { DocumentSession, saveFailure, type QueueFileAction, type SaveDocument } from '../lib/documentSession'
+import { Recovery } from '../lib/recovery'
+import { fileStem } from '../lib/paths'
 import type { ZoomPanTransform } from '../components/ZoomPanViewport'
 import type { MermaidHistoryState } from '../lib/mermaidHistory'
 import type {
@@ -31,6 +33,8 @@ export type MermaidDocumentCache = {
 }
 
 export type NewDocumentInput = {
+  revision?: string
+  recoveryId?: string
   kind: DiagramKind
   path?: string | null
   name?: string
@@ -45,29 +49,11 @@ export type NewDocumentInput = {
 }
 
 export type DocumentPatch = Partial<
-  Pick<OpenDocument, 'path' | 'name' | 'displayName' | 'title' | 'diagramType' | 'dirty' | 'mode'>
+  Pick<OpenDocument, 'path' | 'name' | 'displayName' | 'title' | 'diagramType' | 'dirty' | 'mode' | 'saveError' | 'conflict' | 'saving'>
 >
-
-export type QueueDocumentSave = (id: string, save: (document: OpenDocument) => Promise<void>) => Promise<void>
 
 export type StoredOpenDocument = { kind: DiagramKind; path: string }
 export type StoredOpenDocuments = { documents: StoredOpenDocument[]; activeIndex: number }
-
-export const RECOVERY_DOCUMENTS_KEY = 'excalibur.recoveryDocuments'
-
-export function readRecoveryDocuments(): NewDocumentInput[] {
-  const raw = window.localStorage.getItem(RECOVERY_DOCUMENTS_KEY)
-  if (!raw) return []
-  const entries = JSON.parse(raw) as NewDocumentInput[]
-  if (!Array.isArray(entries) || entries.some(entry =>
-    !entry || (entry.kind !== 'mermaid' && entry.kind !== 'excalidraw') ||
-    (entry.kind === 'mermaid' ? typeof entry.mermaid?.history?.text !== 'string' : typeof entry.excalidraw?.scene?.contents !== 'string')
-  )) throw new Error('Unable to read document recovery. Stored data has been retained.')
-  for (const entry of entries) {
-    if (entry.kind === 'excalidraw') parseExcalidrawContents(entry.excalidraw!.scene!.contents)
-  }
-  return entries
-}
 
 export const OPEN_DOCUMENTS_KEY = 'excalibur.openDocuments'
 
@@ -125,15 +111,19 @@ export function useOpenDocuments() {
   const [activeId, setActiveIdState] = useState<string | null>(null)
   const documentsRef = useRef<OpenDocument[]>([])
   const activeIdRef = useRef<string | null>(null)
-  const excalidrawCacheRef = useRef(new Map<string, ExcalidrawDocumentCache>())
-  const mermaidCacheRef = useRef(new Map<string, MermaidDocumentCache>())
-  /** An absent entry is idle; each tail includes the write and its baseline/path commit. */
-  const saveTailsRef = useRef(new Map<string, Promise<void>>())
-
+  const sessions = useRef(new Map<string, DocumentSession>())
   const [recoveryError, setRecoveryError] = useState('')
   const [sessionError, setSessionError] = useState('')
-  const recoveryPhaseRef = useRef<'restoring' | 'tracking' | 'discarded'>('restoring')
-  // These writes share an owner, but each failure is cleared only by its own success.
+  const [recovery] = useState(() => new Recovery(setRecoveryError))
+  useEffect(() => {
+    window.addEventListener('pagehide', recovery.flush)
+    document.addEventListener('visibilitychange', recovery.flush)
+    return () => {
+      window.removeEventListener('pagehide', recovery.flush)
+      document.removeEventListener('visibilitychange', recovery.flush)
+      recovery.flush()
+    }
+  }, [recovery])
   const persistSession = useCallback(() => {
     try {
       writeStoredOpenDocuments(documentsRef.current, activeIdRef.current)
@@ -142,56 +132,44 @@ export function useOpenDocuments() {
       setSessionError('Open tabs could not be remembered. Save your open documents to files before closing the app.')
     }
   }, [])
-  const persistRecovery = useCallback(() => {
-    if (recoveryPhaseRef.current !== 'tracking') return
-    try {
-      const entries: NewDocumentInput[] = []
-      for (const document of documentsRef.current) {
-        const excalidraw = excalidrawCacheRef.current.get(document.id)
-        const mermaid = mermaidCacheRef.current.get(document.id)
-        const dirty = document.kind === 'mermaid'
-          ? mermaid && mermaid.history.text !== mermaid.persistedText
-          : excalidraw && (excalidraw.persistedScene
-            ? excalidraw.scene?.contents !== excalidraw.persistedScene.contents
-            : excalidraw.scene?.hasContent)
-        if (dirty) entries.push({
-          ...document, dirty: true, excalidraw,
-          // Recovery needs the latest source, not a hundred copies of its undo history.
-          mermaid: mermaid ? { ...mermaid, history: { text: mermaid.history.text, past: [], future: [] } } : undefined,
-        })
-      }
-      window.localStorage.setItem(RECOVERY_DOCUMENTS_KEY, JSON.stringify(entries))
-      setRecoveryError('')
-    } catch {
-      setRecoveryError('Recovery could not be updated. Save your open documents to files before closing the app.')
-    }
-  }, [])
+  const schedule = useCallback((id: string) => {
+    const session = sessions.current.get(id)
+    if (!session) return
+    recovery.schedule(session.recoveryId, () => {
+      const doc = documentsRef.current.find(d => d.id === id)
+      return doc && session.dirty ? session.recovery(doc) : null
+    })
+  }, [recovery])
+
   const startRecoveryTracking = useCallback(() => {
-    recoveryPhaseRef.current = 'tracking'
-    persistRecovery()
-  }, [persistRecovery])
+    recovery.start()
+    for (const doc of documentsRef.current) schedule(doc.id)
+    recovery.flush()
+  }, [schedule, recovery])
 
-  const discardRecovery = useCallback(() => {
-    try {
-      window.localStorage.removeItem(RECOVERY_DOCUMENTS_KEY)
-      recoveryPhaseRef.current = 'discarded'
-      return true
-    } catch {
-      setRecoveryError('Unable to discard stored recovery. Close the affected tabs or retry exiting.')
-      return false
-    }
-  }, [])
-
+  const discardRecovery = useCallback(() => recovery.discard(), [recovery])
   const retryPersistence = useCallback(() => {
     persistSession()
-    persistRecovery()
-  }, [persistRecovery, persistSession])
+    recovery.flush()
+  }, [recovery, persistSession])
 
   const commit = useCallback((next: OpenDocument[]) => {
+    const previous = documentsRef.current
     documentsRef.current = next
     setDocuments(next)
-    persistRecovery()
-  }, [persistRecovery])
+    const kept = new Set(next.map(d => d.id))
+    const prior = new Set(previous)
+    for (const doc of previous) {
+      if (!kept.has(doc.id)) {
+        schedule(doc.id)
+        sessions.current.delete(doc.id)
+      }
+    }
+    for (const doc of next) {
+      if (!prior.has(doc) && doc.dirty) schedule(doc.id)
+    }
+    if (previous.some(d => !kept.has(d.id))) recovery.flush()
+  }, [recovery, schedule])
 
   const setActiveId = useCallback((id: string | null) => {
     activeIdRef.current = id
@@ -200,6 +178,7 @@ export function useOpenDocuments() {
 
   const getActiveDocument = useCallback(() => documentsRef.current.find(document => document.id === activeIdRef.current) ?? null, [])
 
+  const getRevision = useCallback((id: string) => sessions.current.get(id)?.revision, [])
   const getDocuments = useCallback(() => documentsRef.current, [])
 
   const getDocument = useCallback(
@@ -207,19 +186,11 @@ export function useOpenDocuments() {
     [],
   )
 
-  const queueDocumentSave: QueueDocumentSave = useCallback((id, save) => {
-    const previous = saveTailsRef.current.get(id) ?? Promise.resolve()
-    const next = previous.then(async () => {
-      const document = getDocument(id)
-      // Closing/discarding a tab also discards saves that have not started yet.
-      if (document) await save(document)
+  const queueFileAction: QueueFileAction = useCallback(async (id, action) => {
+    await sessions.current.get(id)?.enqueue(async () => {
+      const doc = getDocument(id)
+      if (doc) await action(doc)
     })
-    const tail = next.catch(() => {})
-    saveTailsRef.current.set(id, tail)
-    void tail.then(() => {
-      if (saveTailsRef.current.get(id) === tail) saveTailsRef.current.delete(id)
-    })
-    return next
   }, [getDocument])
 
   const findByPath = useCallback(
@@ -230,6 +201,7 @@ export function useOpenDocuments() {
   /** Builds a document and stows its editor state, without listing it yet. */
   const instantiate = useCallback((input: NewDocumentInput) => {
     nextDocumentId += 1
+    const session = new DocumentSession(input)
     const document: OpenDocument = {
       id: `doc-${nextDocumentId}`,
       kind: input.kind,
@@ -238,15 +210,10 @@ export function useOpenDocuments() {
       displayName: input.displayName ?? null,
       title: input.title ?? null,
       diagramType: input.diagramType ?? null,
-      dirty: input.dirty ?? false,
+      dirty: session.dirty,
       mode: input.mode ?? 'edit',
     }
-    if (input.excalidraw) {
-      excalidrawCacheRef.current.set(document.id, input.excalidraw)
-    }
-    if (input.mermaid) {
-      mermaidCacheRef.current.set(document.id, input.mermaid)
-    }
+    sessions.current.set(document.id, session)
     return document
   }, [])
 
@@ -269,8 +236,6 @@ export function useOpenDocuments() {
         commit([...current, document])
         return document
       }
-      excalidrawCacheRef.current.delete(id)
-      mermaidCacheRef.current.delete(id)
       const next = [...current]
       next[index] = document
       commit(next)
@@ -284,14 +249,14 @@ export function useOpenDocuments() {
 
   /** A blank, never-edited, never-saved document — safe for a newly opened file to reuse. */
   const isPristineDocument = useCallback((document: OpenDocument | null) => {
-    if (!document || document.path || document.dirty) {
+    if (!document || document.path || document.dirty || document.saving) {
       return false
     }
     if (document.kind === 'excalidraw') {
-      const cache = excalidrawCacheRef.current.get(document.id)
+      const cache = sessions.current.get(document.id)?.drawing
       return !cache || (!cache.persistedScene && !cache.scene?.hasContent)
     }
-    const cache = mermaidCacheRef.current.get(document.id)
+    const cache = sessions.current.get(document.id)?.mermaid
     return !cache || (cache.history.past.length === 0 && cache.history.text === cache.persistedText)
   }, [])
 
@@ -343,11 +308,6 @@ export function useOpenDocuments() {
       const current = documentsRef.current
       const closing = new Set(ids)
       const remaining = current.filter((document) => !closing.has(document.id))
-      for (const id of ids) {
-        excalidrawCacheRef.current.delete(id)
-        mermaidCacheRef.current.delete(id)
-      }
-
       const previousActiveId = activeIdRef.current
       let nextActive: OpenDocument | null = null
       if (previousActiveId && !closing.has(previousActiveId)) {
@@ -365,18 +325,46 @@ export function useOpenDocuments() {
     [commit, setActiveId],
   )
 
-  const readExcalidrawCache = useCallback((id: string) => excalidrawCacheRef.current.get(id) ?? null, [])
-  const writeExcalidrawCache = useCallback((id: string, cache: ExcalidrawDocumentCache) => {
-    if (!documentsRef.current.some(document => document.id === id)) return
-    excalidrawCacheRef.current.set(id, cache)
-    persistRecovery()
-  }, [persistRecovery])
-  const readMermaidCache = useCallback((id: string) => mermaidCacheRef.current.get(id) ?? null, [])
-  const writeMermaidCache = useCallback((id: string, cache: MermaidDocumentCache) => {
-    if (!documentsRef.current.some(document => document.id === id)) return
-    mermaidCacheRef.current.set(id, cache)
-    persistRecovery()
-  }, [persistRecovery])
+  const saveDocument: SaveDocument = useCallback(async (id, copy, onSaved) => {
+    const session = sessions.current.get(id)
+    if (!session) return
+    const save = session.prepareSave(copy)
+    await queueFileAction(id, async doc => {
+      patchDocument(id, { saving: true })
+      try {
+        const path = await save(doc)
+        patchDocument(id, {
+          path, name: fileStem(path), dirty: session.dirty, saving: false,
+          saveError: undefined, conflict: false, ...(copy ? { displayName: null } : {}),
+        })
+        schedule(id)
+        recovery.flush()
+        const current = getDocument(id)
+        if (current) onSaved(current, activeIdRef.current === id)
+      } catch (error) {
+        patchDocument(id, { saving: false, ...saveFailure(error) })
+      }
+    })
+  }, [getDocument, patchDocument, queueFileAction, recovery, schedule])
+
+  const publish = useCallback((id: string, session: DocumentSession) => {
+    patchDocument(id, { dirty: session.dirty })
+    schedule(id)
+  }, [patchDocument, schedule])
+
+  const readExcalidrawCache = useCallback((id: string) => sessions.current.get(id)?.drawing ?? null, [])
+  const writeExcalidrawCache = useCallback((id: string, cache: Pick<ExcalidrawDocumentCache, 'scene' | 'viewport'>) => {
+    const session = sessions.current.get(id)
+    if (session?.updateDrawing(cache)) publish(id, session)
+  }, [publish])
+  const readMermaidCache = useCallback((id: string) => sessions.current.get(id)?.mermaid ?? null, [])
+  const writeMermaidCache = useCallback((id: string, cache: Pick<MermaidDocumentCache, 'history' | 'viewport'>) => {
+    const session = sessions.current.get(id)
+    if (!session?.mermaid) return
+    const changed = session.mermaid.history.text !== cache.history.text
+    session.mermaid = { ...session.mermaid, history: cache.history, viewport: cache.viewport }
+    if (changed) publish(id, session)
+  }, [publish])
 
   const activeDocument = useMemo(
     () => documents.find((document) => document.id === activeId) ?? null,
@@ -390,7 +378,7 @@ export function useOpenDocuments() {
 
   return {
     recoveryError: [recoveryError, sessionError].filter(Boolean).join(' '),
-    reportRecoveryError: setRecoveryError,
+    readRecoveryDocuments: recovery.read,
     persistSession,
     retryPersistence,
     discardRecovery,
@@ -399,10 +387,12 @@ export function useOpenDocuments() {
     activeId,
     activeDocument,
     openPaths,
+    getRevision,
     getActiveDocument,
     getDocuments,
     getDocument,
-    queueDocumentSave,
+    saveDocument,
+    queueFileAction,
     findByPath,
     openDocument,
     replaceDocument,

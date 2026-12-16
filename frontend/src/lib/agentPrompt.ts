@@ -10,78 +10,26 @@
 
 import { symbolKindHint, type SymbolEntry, type SymbolKind } from './symbols'
 
-export type AgentPromptPreset = 'overview' | 'feature' | 'er' | 'sequence' | 'free'
+import presets from '../data/agentPrompts.json'
 
-export type AgentPromptInputs = {
-  /** Feature deep-dive subject. */
-  feature: string
-  /** Sequence flow subject. */
-  flow: string
-  /** Free text task, used verbatim. */
-  freeText: string
+export type AgentPromptPreset = string
+export type AgentPromptInputs = Record<string, string>
+type PresetDefinition = typeof presets[number]
+
+const ids = new Set<string>()
+for (const preset of presets) {
+  if (!preset.id || ids.has(preset.id) || !preset.label || !preset.task.length ||
+      Boolean(preset.field) !== preset.task.some(line => line.includes('{{input}}'))) {
+    throw new Error(`Invalid prompt preset: ${preset.id}`)
+  }
+  ids.add(preset.id)
 }
+if (!presets.length) throw new Error('At least one prompt preset is required.')
 
-export const EMPTY_AGENT_PROMPT_INPUTS: AgentPromptInputs = { feature: '', flow: '', freeText: '' }
-
-type PresetDefinition = {
-  id: AgentPromptPreset
-  label: string
-  /** Which input the preset requires, if any. */
-  field: keyof AgentPromptInputs | null
-  fieldLabel: string
-  fieldPlaceholder: string
-  /** Multi-line input rather than a single line. */
-  multiline: boolean
-  missingMessage: string
-}
-
-export const AGENT_PROMPT_PRESETS: readonly PresetDefinition[] = [
-  {
-    id: 'overview',
-    label: 'Architectural overview',
-    field: null,
-    fieldLabel: '',
-    fieldPlaceholder: '',
-    multiline: false,
-    missingMessage: '',
-  },
-  {
-    id: 'feature',
-    label: 'Feature deep-dive',
-    field: 'feature',
-    fieldLabel: 'Feature',
-    fieldPlaceholder: 'e.g. Checkout and payment capture',
-    multiline: false,
-    missingMessage: 'Name the feature to dig into.',
-  },
-  {
-    id: 'er',
-    label: 'ER / data model',
-    field: null,
-    fieldLabel: '',
-    fieldPlaceholder: '',
-    multiline: false,
-    missingMessage: '',
-  },
-  {
-    id: 'sequence',
-    label: 'Sequence for a flow',
-    field: 'flow',
-    fieldLabel: 'Flow',
-    fieldPlaceholder: 'e.g. A user signs in with a magic link',
-    multiline: false,
-    missingMessage: 'Name the flow to trace.',
-  },
-  {
-    id: 'free',
-    label: 'Free text',
-    field: 'freeText',
-    fieldLabel: 'Task',
-    fieldPlaceholder: 'Describe what the agent should diagram…',
-    multiline: true,
-    missingMessage: 'Describe the diagrams you want.',
-  },
-]
+export const AGENT_PROMPT_PRESETS: readonly PresetDefinition[] = presets
+export const EMPTY_AGENT_PROMPT_INPUTS: AgentPromptInputs = Object.fromEntries(
+  presets.flatMap(preset => preset.field ? [[preset.field, '']] : []),
+)
 
 export function agentPromptPreset(id: AgentPromptPreset): PresetDefinition {
   return AGENT_PROMPT_PRESETS.find((preset) => preset.id === id) ?? AGENT_PROMPT_PRESETS[0]
@@ -100,7 +48,7 @@ export function agentPromptInputError(
   if (!definition.field) {
     return null
   }
-  return inputs[definition.field].trim() ? null : definition.missingMessage
+  return inputs[definition.field]?.trim() ? null : definition.missingMessage
 }
 
 /** One diagram already sitting in the project folder. */
@@ -196,49 +144,10 @@ export function collectPromptSymbols(
     .slice(0, limit)
 }
 
-/** Keeps the preview readable before a required field has been filled in. */
-function filled(value: string, placeholder: string) {
-  return value.trim() || placeholder
-}
-
 function taskSection(preset: AgentPromptPreset, inputs: AgentPromptInputs): string[] {
-  switch (preset) {
-    case 'feature':
-      return [
-        `Analyse this codebase and produce Mermaid diagrams explaining the "${filled(inputs.feature, '<feature>')}" feature in depth: the pieces it is built from, how they fit together, and what happens when it runs.`,
-        '',
-        '- Add a `classDiagram` for the types the feature is built from, with the relationships between them.',
-        '- Add a `sequenceDiagram` for its main path end to end, including the failure branches a reader would need.',
-        '- Follow the real code before drawing anything; do not diagram what you assume is there.',
-      ]
-    case 'er':
-      return [
-        'Analyse this codebase and produce Mermaid `erDiagram` diagrams of its data model: the entities it persists, their keys and attributes, and the relationships between them.',
-        '',
-        '- Take the entities from the real schema (migrations, models, or DDL), not from guesswork.',
-        '- Mark cardinality on every relationship, and mark primary and foreign keys.',
-        '- Split a large model across several diagrams rather than crowding one.',
-      ]
-    case 'sequence':
-      return [
-        `Analyse this codebase and produce Mermaid \`sequenceDiagram\` diagrams for the "${filled(inputs.flow, '<flow>')}" flow: every participant it touches, in the order it touches them.`,
-        '',
-        '- Follow the real call path through the code, from the entry point to the result.',
-        '- Include the error and retry branches that change what a reader would expect.',
-        '- Give a significant alternative path its own diagram rather than crowding one.',
-      ]
-    case 'free':
-      return [filled(inputs.freeText, '<describe the diagrams you want>')]
-    case 'overview':
-    default:
-      return [
-        'Analyse this codebase and produce Mermaid diagrams giving an architectural overview of it: what the major components are, what each is responsible for, and how they talk to each other.',
-        '',
-        '- Start with a `flowchart` of the top-level components and the flow between them.',
-        '- Add a `classDiagram` for the core types and their relationships where the code has them.',
-        '- Follow the real code before drawing anything; do not diagram what you assume is there.',
-      ]
-  }
+  const { task, field, placeholder } = agentPromptPreset(preset)
+  const value = field ? inputs[field]?.trim() || placeholder : ''
+  return task.map(line => line.replaceAll('{{input}}', () => value))
 }
 
 function filesSection(files: readonly AgentPromptFile[]): string[] {

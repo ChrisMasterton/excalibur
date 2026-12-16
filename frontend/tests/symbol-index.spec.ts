@@ -1,3 +1,4 @@
+import { newDocument } from './support'
 import { expect, test, type Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import {
@@ -146,19 +147,20 @@ test('opens the document behind a search hit and highlights the matched node', a
 test('stamps converted Excalidraw elements with the symbol they came from', async ({ page }) => {
   await page.goto('/')
 
-  await page.getByRole('tab', { name: 'Mermaid' }).click()
+  await newDocument(page, 'Mermaid')
   await setDocumentName(page, 'Mermaid', 'stamped')
   await page.locator('.mermaid-editor textarea').fill('flowchart TD\n  A[User] --> B[Order Service]')
   await page.getByRole('button', { name: 'Convert to Excalidraw' }).click()
   await expect(page.getByRole('button', { name: 'Excalidraw document name' })).toHaveText('stamped')
 
   const stamps = await page.evaluate(async () => {
+    const { canvasBackup } = await import('/src/lib/autosave.ts')
     const read = () => {
-      const raw = window.localStorage.getItem('excalibur.excalidraw.autosave.current')
+      const raw = canvasBackup.current
       if (!raw) {
         return []
       }
-      const scene = JSON.parse(JSON.parse(raw).contents) as {
+      const scene = JSON.parse(raw.contents) as {
         elements: Array<{ type: string; customData?: { excalibur?: { display: string; kind: string } } }>
       }
       return scene.elements
@@ -184,7 +186,7 @@ test('stamps converted Excalidraw elements with the symbol they came from', asyn
 test('exports the Mermaid preview as a PNG through save_png_file', async ({ page }) => {
   await page.goto('/')
 
-  await page.getByRole('tab', { name: 'Mermaid' }).click()
+  await newDocument(page, 'Mermaid')
   await setDocumentName(page, 'Mermaid', 'exported-flow')
   await page.locator('.mermaid-editor textarea').fill(mermaidSource)
   await expect(page.locator('.diagram svg')).toBeVisible()

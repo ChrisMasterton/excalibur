@@ -1,3 +1,4 @@
+import { newDocument } from './support'
 import { expect, test, type Page } from '@playwright/test'
 import { enterEditMode, getMockState, installTauriMock, openProjectFile, seedBackend } from './support'
 
@@ -121,7 +122,7 @@ test('project display names survive frontmatter edits and tab switches', async (
   await enterEditMode(page)
   await page.getByRole('textbox', { name: 'Mermaid source' }).fill(`---\ntitle: Changed source title\n---\n${SOURCE}`)
   await expect(page.getByTestId('mermaid-subtitle')).toHaveText('Changed source title')
-  await page.getByRole('tab', { name: 'Excalidraw', exact: true }).click()
+  await newDocument(page, 'Excalidraw')
   await expect(page.getByRole('tab', { name: /^Chosen label(?: Unsaved changes)?$/ })).toBeVisible()
   await page.getByRole('tab', { name: /^Chosen label(?: Unsaved changes)?$/ }).click()
   await expect(page.getByTestId('mermaid-subtitle')).toHaveText('Changed source title')

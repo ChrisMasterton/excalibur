@@ -32,7 +32,7 @@ type AgentPromptDialogProps = {
 
 function readStoredPreset(): AgentPromptPreset {
   const raw = readPreference(PRESET_STORAGE_KEY)
-  return raw && isAgentPromptPreset(raw) ? raw : 'overview'
+  return raw && isAgentPromptPreset(raw) ? raw : AGENT_PROMPT_PRESETS[0].id
 }
 
 /**

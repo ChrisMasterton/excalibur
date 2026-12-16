@@ -3,6 +3,8 @@ import type { CSSProperties } from 'react'
 import './App.css'
 import { AgentPromptDialog } from './components/AgentPromptDialog'
 import { AssistantPanel } from './components/AssistantPanel'
+import { IconButton } from './components/IconButton'
+import { useContextMenu } from './hooks/useContextMenu'
 import { DocumentTabs } from './components/DocumentTabs'
 import { ExcalidrawWorkspace } from './components/ExcalidrawWorkspace'
 import { MermaidWorkspace } from './components/MermaidWorkspace'
@@ -32,6 +34,8 @@ import { useSymbolIndex } from './hooks/useSymbolIndex'
 import { useSymbolReferences } from './hooks/useSymbolReferences'
 import { createExcalidrawTarget } from './lib/assistant/targets/excalidraw'
 import { createMermaidTarget } from './lib/assistant/targets/mermaid'
+import { baseName, fileStem } from './lib/paths'
+import { api, errorMessage } from './lib/tauri'
 import type { ProjectFile } from './types'
 
 function App() {
@@ -44,68 +48,41 @@ function App() {
   })
   const agentPrompt = useAgentPrompt()
   const { settings, handleSettingsChange, error: settingsError, ready: settingsReady, saving: settingsSaving, reload: reloadSettings } = useSettings()
-  const { saveButtonFeedback, showSaveFeedback } = useSaveFeedback()
+  const { savedId, showSaveFeedback } = useSaveFeedback()
 
+  const store = useOpenDocuments()
   const {
-    recoveryError,
-    reportRecoveryError,
-    persistSession,
-    retryPersistence,
-    discardRecovery,
-    startRecoveryTracking,
-    documents,
-    activeId,
-    activeDocument,
-    openPaths,
-    getActiveDocument,
-    getDocuments,
-    getDocument,
-    queueDocumentSave,
-    findByPath,
-    openDocument,
-    replaceDocument,
-    findPristineDocument,
-    patchDocument,
-    closeDocuments,
-    readExcalidrawCache,
-    writeExcalidrawCache,
-    readMermaidCache,
-    writeMermaidCache,
-    setActiveId,
-  } = useOpenDocuments()
+    recoveryError, retryPersistence, startRecoveryTracking, documents, activeId, activeDocument,
+    openPaths, getActiveDocument, getDocuments, getDocument, queueFileAction, findByPath,
+    patchDocument, readExcalidrawCache, writeExcalidrawCache, readMermaidCache, writeMermaidCache,
+  } = store
 
+  const workspace = activeDocument?.kind ?? 'excalidraw'
+  const getWorkspace = useCallback(() => getActiveDocument()?.kind ?? 'excalidraw', [getActiveDocument])
+  const fileMenu = useContextMenu()
+  const collapsed = layout.isSidebarCollapsed || layout.focused
   const excalidraw = useExcalidrawDocument({
+    getRevision: store.getRevision,
     getActiveDocument,
-    isVisible: layout.workspace === 'excalidraw',
-    isSidebarCollapsed: layout.isSidebarCollapsed,
-    setWorkspace: layout.setWorkspace,
-    patchDocument,
-    queueDocumentSave,
+    isVisible: workspace === 'excalidraw',
+    isSidebarCollapsed: collapsed,
     readCache: readExcalidrawCache,
     writeCache: writeExcalidrawCache,
-    refreshRecents: sidebar.refreshRecents,
-    refreshProjectFiles: sidebar.refreshProjectFiles,
-    showSaveFeedback,
   })
 
   const mermaid = useMermaidDocument({
     patchDocument,
-    queueDocumentSave,
+    activeDocument,
     readCache: readMermaidCache,
     writeCache: writeMermaidCache,
-    refreshRecents: sidebar.refreshRecents,
-    refreshProjectFiles: sidebar.refreshProjectFiles,
-    showSaveFeedback,
   })
 
   const imageImport = useImageImport({
     excalidrawApi: excalidraw.api,
     getActiveDocument,
-    setWorkspace: layout.setWorkspace,
     setMessage: excalidraw.setMessage,
   })
 
-  const { getWorkspace } = layout
   const { setMessage: setExcalidrawMessage } = excalidraw
   const { setMessage: setMermaidMessage } = mermaid
   const { clearHighlight: clearExcalidrawHighlight } = excalidraw
@@ -132,24 +109,9 @@ function App() {
   const tabs = useDocumentTabs({
     excalidraw,
     mermaid,
-    setWorkspace: layout.setWorkspace,
     notify,
     refreshRecents: sidebar.refreshRecents,
-    reportRecoveryError,
-    persistSession,
-    discardRecovery,
-    startRecoveryTracking,
-    documents,
-    activeId,
-    getDocuments,
-    getDocument,
-    findByPath,
-    openDocument,
-    replaceDocument,
-    findPristineDocument,
-    patchDocument,
-    closeDocuments,
-    setActiveId,
+    ...store,
   })
 
   const actions = useDocumentActions({
@@ -203,16 +165,15 @@ function App() {
     activeDocument,
     getActiveDocument,
     getDocument,
-    workspace: layout.workspace,
-    getWorkspace: layout.getWorkspace,
+    workspace,
+    getWorkspace,
     settings,
     isSettingsOpen: layout.isSettingsOpen,
     isOpen: layout.isAssistantOpen,
   })
 
   const projectActions = useProjectActions({
-    excalidraw,
-    mermaid,
+    queueFileAction,
     tabs,
     notify,
     setSidebarPanel: layout.setSidebarPanel,
@@ -236,18 +197,53 @@ function App() {
     setSidebarPanel: layout.setSidebarPanel,
   })
 
+  const toggleAssistant = () => {
+    if (layout.focused) layout.setFocused(false)
+    if (!layout.focused || !layout.isAssistantOpen) layout.toggleAssistant()
+  }
+  const saveActive = (copy = false) => {
+    const doc = getActiveDocument()
+    if (!doc) return
+    if (doc.kind === 'excalidraw' && !excalidraw.captureForSave(doc.id)) {
+      setNativeError('The canvas is loading. Try saving again when it is ready.')
+      return
+    }
+    void store.saveDocument(doc.id, copy, (doc, active) => {
+      sidebar.refreshRecents()
+      sidebar.refreshProjectFiles()
+      if (active && doc.path) {
+        if (!doc.dirty) showSaveFeedback(doc.id)
+        notify(`Saved ${baseName(doc.path)}.${doc.dirty ? ' Newer changes remain unsaved.' : ''}`)
+      }
+    })
+  }
+  const renameActive = async (name: string) => {
+    if (!activeDocument) return
+    await queueFileAction(activeDocument.id, async doc => {
+      if (!doc.path) return patchDocument(doc.id, { name })
+      try {
+        const path = await api.renameFile(doc.path, name)
+        patchDocument(doc.id, { path, name: fileStem(path) })
+        if (getActiveDocument()?.id === doc.id) notify(`Renamed to ${baseName(path)}.`)
+        sidebar.refreshRecents()
+        sidebar.refreshProjectFiles()
+      } catch (error) {
+        setNativeError(errorMessage(error, 'Unable to rename file.'))
+        throw error
+      }
+    })
+  }
   useKeyboardShortcuts({
-    workspace: layout.workspace,
+    workspace,
     activateDocument: tabs.activateDocument,
     closeActiveDocument: tabs.closeActiveDocument,
     getCycleTargetId: tabs.getCycleTargetId,
     getDocumentIdAt: tabs.getDocumentIdAt,
     openSettings: layout.openSettings,
-    onClearHighlight: board.handleEscape,
+    onClearHighlight: layout.focused ? () => layout.setFocused(false) : board.handleEscape,
     onToggleMode: tabs.toggleActiveMode,
-    onSaveExcalidraw: excalidraw.handleSave,
+    onSave: saveActive,
     onOpenExcalidraw: actions.handleOpenExcalidraw,
-    onSaveMermaid: mermaid.handleSave,
     onOpenMermaid: actions.handleOpenMermaid,
   })
 
@@ -255,18 +251,31 @@ function App() {
 
   return (
     <div
-      className={`app-shell ${layout.isSidebarCollapsed ? 'sidebar-collapsed' : ''}`}
+      className={`app-shell ${collapsed ? 'sidebar-collapsed' : ''} ${layout.focused ? 'is-focused' : ''}`}
       style={{ '--sidebar-width': `${layout.sidebarWidth}px` } as CSSProperties}
     >
-      {(nativeError || recoveryError || sidebar.error) && <div className="app-alert" role="alert">{[nativeError, recoveryError, sidebar.error].filter(Boolean).join(" ")} {recoveryError && <button onClick={() => { tabs.snapshotLiveDocuments(); retryPersistence() }}>Retry storage</button>}{sidebar.error && <button onClick={() => { void sidebar.refreshRecents(); void sidebar.refreshProjects() }}>Retry loading files</button>}{nativeError && <button onClick={() => setNativeError('')}>Dismiss</button>}</div>}
+      <div className="alerts">
+        {(nativeError || recoveryError || sidebar.error) && (
+          <div className="app-alert" role="alert">
+            {[nativeError, recoveryError, sidebar.error].filter(Boolean).join(' ')}
+            {recoveryError && <button onClick={() => { tabs.snapshotLiveDocuments(); retryPersistence() }}>Retry storage</button>}
+            {sidebar.error && <button onClick={() => { void sidebar.refreshRecents(); void sidebar.refreshProjects() }}>Retry loading files</button>}
+            {nativeError && <button onClick={() => setNativeError('')}>Dismiss</button>}
+          </div>
+        )}
+        {activeDocument?.saveError && (
+          <div className="app-alert" role="alert">
+            <span>{activeDocument.saveError}</span>
+            {activeDocument.conflict && <button onClick={() => saveActive(true)}>Save a copy</button>}
+            <button onClick={() => patchDocument(activeDocument.id, { saveError: undefined })}>Dismiss</button>
+          </div>
+        )}
+      </div>
       <Sidebar
-        collapsed={layout.isSidebarCollapsed}
+        collapsed={collapsed}
         onCollapsedChange={layout.setIsSidebarCollapsed}
-        workspace={layout.workspace}
-        onWorkspaceChange={tabs.handleWorkspaceChange}
         panel={layout.sidebarPanel}
         onPanelChange={layout.setSidebarPanel}
-        dirty={{ excalidraw: excalidraw.dirty, mermaid: mermaid.dirty }}
         onOpenSettings={layout.openSettings}
         width={layout.sidebarWidth}
         onWidthChange={layout.setSidebarWidth}
@@ -309,35 +318,48 @@ function App() {
       </Sidebar>
 
       <main className="workspace">
-        <DocumentTabs
-          documents={documents}
-          activeId={activeId}
-          onActivate={tabs.activateDocument}
-          onClose={(id) => tabs.closeDocumentIds([id])}
-          onCloseOthers={tabs.closeOtherDocuments}
-          onCloseAll={tabs.closeAllDocuments}
-        />
+        <div className="document-bar">
+          <IconButton label="New" showLabel primary size="sm" icon="plus" aria-haspopup="menu"
+            onClick={event => fileMenu.open(event, [
+              { label: 'New Excalidraw drawing', icon: 'pen', onSelect: actions.handleNewExcalidraw },
+              { label: 'New Mermaid diagram', icon: 'branch', onSelect: () => tabs.activateDocument(tabs.createDocument('mermaid').id) },
+              { separator: true },
+              { label: 'Open Excalidraw file', icon: 'folder-open', onSelect: actions.handleOpenExcalidraw },
+              { label: 'Open Mermaid file', icon: 'folder-open', onSelect: actions.handleOpenMermaid },
+            ])} />
+          {fileMenu.element}
+          <DocumentTabs
+            documents={documents}
+            activeId={activeId}
+            onActivate={tabs.activateDocument}
+            onClose={(id) => tabs.closeDocumentIds([id])}
+            onCloseOthers={tabs.closeOtherDocuments}
+            onCloseAll={tabs.closeAllDocuments}
+          />
+          <IconButton icon="fit" size="sm" label={layout.focused ? 'Exit focus mode' : 'Focus mode'}
+            active={layout.focused} onClick={() => layout.setFocused(!layout.focused)} />
+        </div>
         <div className="workspace-body">
           <ExcalidrawWorkspace
-            hidden={layout.workspace !== 'excalidraw'}
-            title={excalidraw.name}
-            path={excalidraw.path}
-            dirty={excalidraw.dirty}
+            hidden={workspace !== 'excalidraw'}
+            title={activeDocument?.name ?? ''}
+            path={activeDocument?.path ?? null}
+            dirty={!!activeDocument?.dirty}
             message={excalidraw.message}
             hasRecovery={Boolean(excalidraw.recoverableAutosave)}
             mode={tabs.activeMode}
-            saveFeedback={saveButtonFeedback.excalidraw}
+            saveFeedback={!!savedId && savedId === activeId}
             isRefitting={excalidraw.isRefittingText}
             apiReady={Boolean(excalidraw.api)}
-            assistantOpen={layout.isAssistantOpen}
+            assistantOpen={!layout.focused && layout.isAssistantOpen}
             canvasFrameRef={imageImport.canvasFrameRef}
-            onRename={excalidraw.handleRename}
+            onRename={renameActive}
             onToggleMode={tabs.toggleActiveMode}
-            onToggleAssistant={layout.toggleAssistant}
+            onToggleAssistant={toggleAssistant}
             onCanvasClick={references.handleExcalidrawClick}
             onNew={actions.handleNewExcalidraw}
             onOpen={() => void actions.handleOpenExcalidraw()}
-            onSave={() => void excalidraw.handleSave()}
+            onSave={() => void saveActive()}
             onExportPng={excalidraw.handleExportPng}
             onFitToWindow={excalidraw.handleFitToWindow}
             onRefitText={() => void excalidraw.handleRefitText()}
@@ -348,14 +370,14 @@ function App() {
             onChange={excalidraw.handleChange}
           />
           <MermaidWorkspace
-            hidden={layout.workspace !== 'mermaid'}
-            title={mermaid.name}
-            path={mermaid.path}
-            dirty={mermaid.dirty}
+            hidden={workspace !== 'mermaid'}
+            title={activeDocument?.name ?? ''}
+            path={activeDocument?.path ?? null}
+            dirty={!!activeDocument?.dirty}
             message={mermaid.message}
             subtitle={mermaid.title}
             settings={settings}
-            saveFeedback={saveButtonFeedback.mermaid}
+            saveFeedback={!!savedId && savedId === activeId}
             isConverting={mermaid.isConverting}
             mode={tabs.activeMode}
             editorCollapsed={tabs.activeMode === 'view' || layout.isMermaidEditorCollapsed}
@@ -364,15 +386,15 @@ function App() {
             diagram={mermaid.diagram}
             error={mermaid.error}
             isRendering={mermaid.isRendering}
-            assistantOpen={layout.isAssistantOpen}
+            assistantOpen={!layout.focused && layout.isAssistantOpen}
             previewRef={mermaid.previewRef}
             viewportRef={mermaid.viewportRef}
-            onRename={mermaid.handleRename}
+            onRename={renameActive}
             onToggleMode={tabs.toggleActiveMode}
-            onToggleAssistant={layout.toggleAssistant}
+            onToggleAssistant={toggleAssistant}
             onNodeClick={references.handleMermaidClick}
             onOpen={() => void actions.handleOpenMermaid()}
-            onSave={() => void mermaid.handleSave()}
+            onSave={() => void saveActive()}
             onExportPng={() => void mermaid.handleExportPng()}
             onPreviewPointerDown={references.handlePreviewPointerDown}
             onConvert={() => void actions.handleConvertMermaidToExcalidraw()}

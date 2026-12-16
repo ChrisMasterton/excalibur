@@ -68,7 +68,9 @@ On parse or render failures, the command exits nonzero and writes JSON diagnosti
 
 ## Workspaces, Tabs, Recents, and Projects
 
-- **Excalidraw** and **Mermaid** are two always-mounted workspaces; switching between them keeps the canvas and editor state intact. The sidebar buttons jump to the most recent tab of that kind (or start an empty one).
+- **New** in the tab bar creates an Excalidraw drawing or a Mermaid diagram and offers file pickers for both formats. Selecting a tab shows its editor and restores its viewport.
+- **Focus mode** hides the sidebar and docked panels. Use the button again or press Escape to restore them. For a diagram-only view, switch the tab to Viewing first.
+- **Save conflicts** are checked against the revision read from disk, including after draft recovery. If another tool changes or deletes the file, choose **Save a copy** and pick an unused name. The tab follows the copy. Open the original separately to compare. A warning on a tab identifies a failed background save.
 - **Tabs** hold every open document. Opening a Recent item, a project file, a dropped or double-clicked file, `Open…`, `New drawing`, and *Convert to Excalidraw* all add a tab (or re-activate the one that already has that file) instead of replacing what you were working on. An untouched blank tab is taken over rather than left behind, so opening a file on a fresh launch gives you one tab, not two. Unsaved edits stay with their tab, so switching never prompts; only closing a dirty tab or quitting does.
 - Tab shortcuts: middle-click or ✕ closes, right-click offers *Close / Close others / Close all*, `Cmd/Ctrl+W` closes the active tab, `Ctrl+Tab` / `Ctrl+Shift+Tab` cycle, and `Cmd/Ctrl+1`…`9` jump to a tab. Open files are marked in Recent/Projects, with the active one highlighted.
 - The tabs you had open are reopened on the next launch (paths only, never contents); files that have gone missing are skipped.
@@ -77,7 +79,7 @@ On parse or render failures, the command exits nonzero and writes JSON diagnosti
 - **Export PNG** is available in both toolbars. Excalidraw opens its own export dialog; Mermaid rasterises the preview at 2x on the cream paper background and saves it through a native dialog.
 - Mermaid files can carry a display title in YAML frontmatter (`---\ntitle: Auth flow\n---`). It shows beside the file name in the toolbar, becomes the display name in Recent/Projects, and seeds the drawing name when converting an unnamed diagram.
 - **Each tab keeps its own viewport**: the scroll position and zoom you left a diagram at come back when you return to its tab, on the Excalidraw canvas and in the Mermaid preview alike. A tab you have not looked at yet still opens at its usual default.
-- **Recovery**: unsaved Mermaid and Excalidraw contents are retained per tab, including untitled drawings and empty scenes, and restored after a reload or unexpected exit. Saving removes the saved recovery entry; closing a dirty tab or confirming exit without saving discards it. Recovery storage failures show an alert so you can save to files. Undo history belongs to the drawing on the canvas: opening a file is never an undoable step, and the history is cleared when another Excalidraw tab takes over the canvas or the app relaunches.
+- **Recovery**: unsaved Mermaid and Excalidraw contents are retained per tab, including untitled drawings and empty scenes, and restored after a reload or unexpected exit. Saving removes the saved recovery entry; closing a dirty tab or confirming exit without saving discards it. The app coalesces edits for 50 ms and writes each changed draft separately in local storage. It flushes pending records on page hide, tab closure and save. A sudden crash can lose edits still waiting to be written. Recovery storage failures show an alert so you can save to files. Undo history belongs to the drawing on the canvas: opening a file is never an undoable step, and the history is cleared when another Excalidraw tab takes over the canvas or the app relaunches.
 - **Editing / Viewing** is a per-tab mode, shown as a labelled toggle at the left of both toolbars (`Cmd/Ctrl+Shift+E`). Anything opened from disk - Recent, a project file, `Open…`, a drop, a double-clicked file, *Open all diagrams*, or last session's tabs - starts in **Viewing**: the slim toolbar keeps the mode toggle, Fit to window, Open, and Export PNG, the file name is read-only, the Mermaid code pane is closed (your own Hide-code preference comes back with edit mode), and the canvas is handed to Excalidraw read-only. *New drawing*, *Convert to Excalidraw*, and a recovered backup start in **Editing**. Switching modes never discards anything, and each tab keeps its own.
 - **Click a symbol for its references**: clicking a node in the Mermaid preview (either mode), or a labelled element on the Excalidraw canvas while viewing, opens a panel on the right listing every diagram in the same project that mentions that symbol. Click an entry to activate that document, zoomed to its match - the panel stays open so you can flip through them. Escape clears the highlight first and closes the panel second; ✕ closes it outright. Clicking empty space does nothing, and a document that belongs to no registered project says so instead of listing anything.
 - **The symbol you picked follows you**: while the panel is open that symbol is *active*, and it is marked wherever you go - a tab click, `Ctrl+Tab`, `Cmd/Ctrl+1`…9, a file in the sidebar. Diagrams that never mention it simply show nothing. Switching tabs only marks; it never moves the diagram, so each tab stays exactly where you left it (choosing a document in the panel is the one act that zooms to a match). Picking another symbol replaces the active one everywhere, and closing the panel clears the marks from every document you walked through.
@@ -165,7 +167,8 @@ Excalibur registers as the handler for `.excalidraw` files, so you can double-cl
 frontend/       React + Vite frontend (Excalidraw, Mermaid)
   src/components/   Sidebar, toolbar, workspaces, references panel, assistant panel, symbol board, zoom/pan viewport
   src/hooks/        Document tabs and modes, the Excalidraw/Mermaid engines, the symbol index, the assistant's conversations
-  src/lib/          Tauri command wrappers, Mermaid conversion, symbol extraction + picking, board thumbnails, text refit
+  src/data/         Prompt presets and shared Mermaid type keywords
+  src/lib/          Document sessions, recovery, Tauri command wrappers, Mermaid conversion, symbol extraction + picking, board thumbnails, text refit
   src/lib/assistant/  Excalidraw engine (tools, layout), Mermaid engine (source edits, parse check), editor targets, OpenRouter adapter, turn loop
 src-tauri/      Tauri 2 backend (Rust): file dialogs, recents, projects (projects.json), keychain access for the assistant's key
 install.sh      Build & install script
@@ -173,6 +176,16 @@ run.sh          Launch a release build
 install.ps1     Windows build & install script
 run.ps1         Windows launch script
 ```
+
+## Editing definitions
+
+Edit `frontend/src/data/agentPrompts.json` to add or change a coding-agent prompt. The first entry is the default. Use a unique ID and a list of task lines. For a prompt that needs text input, provide a field name, label, placeholder, validation message and a `{{input}}` marker in the task. The dialog discovers entries in file order.
+
+The frontend and Rust project scanner both use `frontend/src/data/diagramTypes.json`. Add keyword aliases there to give related Mermaid diagrams the same type and icon. Rebuild the application after editing bundled definitions.
+
+## Persistence checks
+
+Run `cargo test --locked` in `src-tauri` for the native tests. The file lifecycle tests use temporary directories and exercise revision checks, competing saves, recovery and copy protection. Run `npm run test:e2e` in `frontend` for the Chromium suite with simulated Tauri commands. Set `EXCALIBUR_TEST_PORT` to change the test server port.
 
 ## License
 

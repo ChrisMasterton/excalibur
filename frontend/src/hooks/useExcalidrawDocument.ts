@@ -3,36 +3,29 @@ import { CaptureUpdateAction, serializeAsJSON, viewportCoordsToSceneCoords } fro
 import type { AppState, ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
 import type { ExcalidrawChangeHandler } from '../components/ExcalidrawWorkspace'
 import {
-  EXCALIDRAW_AUTOSAVE_KEY,
+  canvasBackup,
   EXCALIDRAW_RECOVERY_KEY,
   clearStoredExcalidrawAutosave,
   readStoredExcalidrawAutosave,
   writeStoredExcalidrawAutosave,
 } from '../lib/autosave'
-import { EMPTY_EXCALIDRAW_CONTENTS, parseExcalidrawContents } from '../lib/documents'
-import { baseName, fileStem } from '../lib/paths'
+import { trackSceneGeometry } from '../lib/documentSession'
+import { EMPTY_EXCALIDRAW_CONTENTS, prepareDrawing } from '../lib/documents'
 import { pickExcalidrawSymbol, type PickedSymbol } from '../lib/symbolPick'
-import { api, errorMessage } from '../lib/tauri'
 import { ensureExcalidrawFontsLoaded, refitBoundText } from '../lib/textRefit'
 import type {
-  DiagramKind,
   ExcalidrawAutosave,
   ExcalidrawSceneSnapshot,
   ExcalidrawViewport,
   OpenDocument,
 } from '../types'
-import type { DocumentPatch, ExcalidrawDocumentCache, QueueDocumentSave } from './useOpenDocuments'
+import type { ExcalidrawDocumentCache } from './useOpenDocuments'
 
 type ApplyExcalidrawContentsRequest = {
   /** Tab the canvas will be holding once these contents are applied. */
   documentId: string
   contents: string
-  path: string | null
-  /** Display name (already a file stem). */
-  name?: string | null
   message: string
-  /** Contents on disk; null for a document that has never been saved. */
-  persistedScene: ExcalidrawSceneSnapshot | null
   /** Zoom the canvas to the loaded content once it is visible. */
   fitToContent?: boolean
   /** Scroll/zoom to put back, so a tab returns to where it was left. */
@@ -42,19 +35,14 @@ type ApplyExcalidrawContentsRequest = {
 type ExcalidrawChangeArgs = Parameters<ExcalidrawChangeHandler>
 
 type UseExcalidrawDocumentOptions = {
+  getRevision: (id: string) => string | undefined
   getActiveDocument: () => OpenDocument | null
   /** True while the canvas is the visible workspace (it is hidden, never unmounted). */
   isVisible: boolean
   /** Changes the canvas's available width, so it has to re-measure. */
   isSidebarCollapsed: boolean
-  setWorkspace: (kind: DiagramKind) => void
-  patchDocument: (id: string | null, patch: DocumentPatch) => void
-  queueDocumentSave: QueueDocumentSave
   readCache: (id: string) => ExcalidrawDocumentCache | null
-  writeCache: (id: string, cache: ExcalidrawDocumentCache) => void
-  refreshRecents: () => void
-  refreshProjectFiles: () => void
-  showSaveFeedback: (kind: DiagramKind) => void
+  writeCache: (id: string, cache: Pick<ExcalidrawDocumentCache, 'scene' | 'viewport'>) => void
 }
 
 export type ExcalidrawDocumentApi = ReturnType<typeof useExcalidrawDocument>
@@ -98,17 +86,12 @@ function applyViewport(api: ExcalidrawImperativeAPI, viewport: ExcalidrawViewpor
  * `useDocumentTabs`; this hook only tracks the tab it is currently mirroring.
  */
 export function useExcalidrawDocument({
+  getRevision,
   getActiveDocument,
   isVisible,
   isSidebarCollapsed,
-  setWorkspace,
-  patchDocument,
-  queueDocumentSave,
   readCache,
   writeCache,
-  refreshRecents,
-  refreshProjectFiles,
-  showSaveFeedback,
 }: UseExcalidrawDocumentOptions) {
   const [excalidrawApi, setExcalidrawApi] = useState<ExcalidrawImperativeAPI | null>(null)
   /**
@@ -117,10 +100,7 @@ export function useExcalidrawDocument({
    * the API arrived and finishes, after its backend calls, once it is there.
    */
   const excalidrawApiRef = useRef<ExcalidrawImperativeAPI | null>(null)
-  const [path, setPath] = useState<string | null>(null)
-  const [name, setName] = useState('')
   const [message, setMessage] = useState('')
-  const [dirty, setDirty] = useState(false)
   const [isRefittingText, setIsRefittingText] = useState(false)
   const [recoverableAutosave, setRecoverableAutosave] = useState<ExcalidrawAutosave | null>(() =>
     readStoredExcalidrawAutosave(EXCALIDRAW_RECOVERY_KEY),
@@ -141,15 +121,8 @@ export function useExcalidrawDocument({
   const pendingViewportRef = useRef<ExcalidrawViewport | null>(null)
   const isVisibleRef = useRef(isVisible)
   const pendingContentsRef = useRef<ApplyExcalidrawContentsRequest | null>(null)
-  const pathRef = useRef<string | null>(null)
-  const nameRef = useRef('')
-  const saveDirectoryRef = useRef<string | null>(null)
   const sceneSnapshotRef = useRef<ExcalidrawSceneSnapshot | null>(null)
-  const persistedRef = useRef<ExcalidrawSceneSnapshot | null>(null)
   const applyingSceneRef = useRef(false)
-  const autosaveSnapshotRef = useRef<ExcalidrawAutosave | null>(
-    readStoredExcalidrawAutosave(EXCALIDRAW_AUTOSAVE_KEY),
-  )
   /** Which tab the canvas is currently holding. */
   const liveIdRef = useRef<string | null>(null)
   /** Bumped whenever a scene is loaded, so a tab that left and came back reads as a different scene. */
@@ -179,25 +152,6 @@ export function useExcalidrawDocument({
     }
   }, [excalidrawApi, isSidebarCollapsed, isVisible])
 
-  const setDocument = useCallback(
-    (nextPath: string | null, nextName: string) => {
-      pathRef.current = nextPath
-      nameRef.current = nextName
-      setPath(nextPath)
-      setName(nextName)
-      patchDocument(liveIdRef.current, { path: nextPath, name: nextName })
-    },
-    [patchDocument],
-  )
-
-  const markDirty = useCallback(
-    (isDirty: boolean) => {
-      setDirty(isDirty)
-      patchDocument(liveIdRef.current, { dirty: isDirty })
-    },
-    [patchDocument],
-  )
-
   const setRecoverableAutosaveSlot = useCallback((autosave: ExcalidrawAutosave | null) => {
     setRecoverableAutosave(autosave)
     if (autosave) {
@@ -207,37 +161,12 @@ export function useExcalidrawDocument({
     clearStoredExcalidrawAutosave(EXCALIDRAW_RECOVERY_KEY)
   }, [])
 
-  const setCurrentAutosave = useCallback((autosave: ExcalidrawAutosave | null) => {
-    autosaveSnapshotRef.current = autosave
-    try {
-      if (autosave) writeStoredExcalidrawAutosave(EXCALIDRAW_AUTOSAVE_KEY, autosave)
-      else clearStoredExcalidrawAutosave(EXCALIDRAW_AUTOSAVE_KEY)
-    } catch {
-      // The document store reports recovery-storage failures without interrupting editing.
-    }
-  }, [])
-
-  const updateDirtyState = useCallback(
-    (snapshot: ExcalidrawSceneSnapshot | null) => {
-      const persisted = persistedRef.current
-      if (!persisted) {
-        markDirty(snapshot?.hasContent ?? false)
-        return
-      }
-      markDirty((snapshot?.contents ?? '') !== persisted.contents)
-    },
-    [markDirty],
-  )
-
   const applyContents = useCallback(
     (request: ApplyExcalidrawContentsRequest) => {
       const {
         documentId,
         contents,
-        path: nextPath,
-        name: nextName,
         message: nextMessage,
-        persistedScene,
         fitToContent,
         viewport,
       } = request
@@ -245,25 +174,13 @@ export function useExcalidrawDocument({
       const canvas = excalidrawApiRef.current
       if (!canvas) {
         pendingContentsRef.current = request
-        setWorkspace('excalidraw')
         return
       }
 
       try {
-        const raw = parseExcalidrawContents(contents)
+        const raw = prepareDrawing(contents)
+        const sanitizedElements = raw.elements
 
-        const sanitizedElements = (raw.elements ?? []).map((el) => {
-          const element = { ...(el as Record<string, unknown>) }
-          if (!Array.isArray(element.groupIds)) {
-            element.groupIds = []
-          }
-          if (!Array.isArray(element.boundElements)) {
-            element.boundElements = element.boundElements ?? null
-          }
-          return element
-        })
-
-        const normalizedName = nextName ?? ''
         const snapshot = {
           contents,
           hasContent: sanitizedElements.some((element) => element.isDeleted !== true),
@@ -273,7 +190,6 @@ export function useExcalidrawDocument({
         // From here on the canvas belongs to this tab, so live state mirrors into it.
         liveIdRef.current = documentId
         loadCountRef.current += 1
-        setDocument(nextPath, normalizedName)
 
         // Scroll/zoom ride along with the scene so the tab reappears where it was.
         const nextAppState: Record<string, unknown> = { ...(raw.appState ?? {}) }
@@ -298,19 +214,12 @@ export function useExcalidrawDocument({
           canvas.addFiles(files)
         }
 
-        if (snapshot.hasContent) {
-          setCurrentAutosave({ contents, path: nextPath, name: normalizedName, updatedAt: Date.now() })
-        } else {
-          setCurrentAutosave(null)
-        }
-        persistedRef.current = persistedScene
-        updateDirtyState(snapshot)
+        canvasBackup.current = snapshot.hasContent ? snapshot : null
         setMessage(nextMessage)
         // A restored tab's viewport replaces any fit queued by an earlier load.
         pendingFitToContentRef.current = Boolean(fitToContent)
         // A hidden canvas measures 0x0; re-apply once this tab is on screen.
         pendingViewportRef.current = !fitToContent && viewport && !isVisibleRef.current ? viewport : null
-        setWorkspace('excalidraw')
       } catch (error) {
         console.error('[excalibur] applyExcalidrawContents: FAILED', error)
         setMessage('Failed to parse .excalidraw file.')
@@ -318,7 +227,7 @@ export function useExcalidrawDocument({
         applyingSceneRef.current = false
       }
     },
-    [setCurrentAutosave, setDocument, setWorkspace, updateDirtyState],
+    [],
   )
 
   const flushPendingContents = useCallback(() => {
@@ -347,26 +256,24 @@ export function useExcalidrawDocument({
         contents: serializeAsJSON(elements, appState, files, 'local'),
         hasContent,
       }
+      trackSceneGeometry(snapshot, elements)
       sceneSnapshotRef.current = snapshot
 
-      if (!hasContent) {
-        setCurrentAutosave(null)
-      } else {
-        setCurrentAutosave({
-          contents: snapshot.contents,
-          path: pathRef.current,
-          name: nameRef.current.trim(),
-          updatedAt: Date.now(),
-        })
-      }
-      updateDirtyState(snapshot)
+      canvasBackup.current = hasContent ? snapshot : null
       writeCache(liveIdRef.current, {
-        scene: snapshot, persistedScene: persistedRef.current, saveDirectory: saveDirectoryRef.current,
+        scene: snapshot,
         viewport: { scrollX: appState.scrollX, scrollY: appState.scrollY, zoom: appState.zoom.value },
       })
     },
-    [excalidrawApi, setCurrentAutosave, updateDirtyState, writeCache],
+    [excalidrawApi, writeCache],
   )
+
+  // A toolbar or shortcut save can run before the pending onChange callback.
+  const captureForSave = useCallback((id: string) => {
+    if (id !== liveIdRef.current || !excalidrawApi) return false
+    handleChange(excalidrawApi.getSceneElementsIncludingDeleted(), excalidrawApi.getAppState(), excalidrawApi.getFiles())
+    return true
+  }, [excalidrawApi, handleChange])
 
   /** The viewport the canvas is showing right now, straight from the live app state. */
   const readViewport = useCallback((): ExcalidrawViewport | null => {
@@ -383,8 +290,6 @@ export function useExcalidrawDocument({
     if (liveId) {
       writeCache(liveId, {
         scene: sceneSnapshotRef.current,
-        persistedScene: persistedRef.current,
-        saveDirectory: saveDirectoryRef.current,
         // Read from the canvas, not the scene: `serializeAsJSON` strips scroll and zoom.
         viewport: readViewport() ?? readCache(liveId)?.viewport ?? null,
       })
@@ -398,14 +303,10 @@ export function useExcalidrawDocument({
         return
       }
       const cache = readCache(document.id)
-      saveDirectoryRef.current = cache?.saveDirectory ?? null
       applyContents({
         documentId: document.id,
         contents: cache?.scene?.contents ?? EMPTY_EXCALIDRAW_CONTENTS,
-        path: document.path,
-        name: document.name,
         message: nextMessage,
-        persistedScene: cache?.persistedScene ?? null,
         viewport: cache?.viewport ?? null,
         // First look at a drawing fits its content (like Mermaid); afterwards the tab's own viewport wins.
         fitToContent: !cache?.viewport && (cache?.scene?.hasContent ?? false),
@@ -437,31 +338,18 @@ export function useExcalidrawDocument({
         return
       }
       // Losing unsaved canvas work is the one place a backup still earns its keep.
-      if (document.dirty && autosaveSnapshotRef.current) {
-        setRecoverableAutosaveSlot(autosaveSnapshotRef.current)
+      if (document.dirty && canvasBackup.current) {
+        try {
+          setRecoverableAutosaveSlot({ revision: getRevision(document.id), contents: canvasBackup.current.contents, path: document.path, name: document.name, updatedAt: Date.now() })
+        } catch {
+          setMessage('The closed drawing backup is only available until exit.')
+        }
       }
       liveIdRef.current = null
       sceneSnapshotRef.current = null
-      persistedRef.current = null
-      saveDirectoryRef.current = null
-      setCurrentAutosave(null)
+      canvasBackup.current = null
     },
-    [setCurrentAutosave, setRecoverableAutosaveSlot],
-  )
-
-  /** Follows a live document whose file was renamed or moved underneath it. */
-  const relocateDocument = useCallback(
-    (id: string, nextPath: string) => {
-      patchDocument(id, { path: nextPath, name: fileStem(nextPath) })
-      if (id !== liveIdRef.current) {
-        return
-      }
-      setDocument(nextPath, fileStem(nextPath))
-      if (autosaveSnapshotRef.current) {
-        setCurrentAutosave({ ...autosaveSnapshotRef.current, path: nextPath, name: fileStem(nextPath), updatedAt: Date.now() })
-      }
-    },
-    [patchDocument, setCurrentAutosave, setDocument],
+    [getRevision, setRecoverableAutosaveSlot],
   )
 
   /**
@@ -564,66 +452,6 @@ export function useExcalidrawDocument({
     setRecoverableAutosaveSlot(null)
   }, [setRecoverableAutosaveSlot])
 
-  const handleSave = useCallback(async () => {
-    const documentId = liveIdRef.current
-    if (!excalidrawApi || !documentId) {
-      return
-    }
-    const hasContent = excalidrawApi.getSceneElements().some((element) => !element.isDeleted)
-    const serialized = serializeAsJSON(
-      excalidrawApi.getSceneElements(),
-      excalidrawApi.getAppState(),
-      excalidrawApi.getFiles(),
-      'local',
-    )
-    return queueDocumentSave(documentId, async (document) => {
-      try {
-        const response = await api.saveExcalidrawFile({
-          path: document.path,
-          name: document.name.trim() || undefined,
-          directory: readCache(documentId)?.saveDirectory ?? null,
-          contents: serialized,
-        })
-        const snapshot = { contents: serialized, hasContent }
-        // Only advance the saved baseline. The live scene may already contain newer edits.
-        captureIntoCache()
-        const cache = readCache(documentId)
-        if (cache) {
-          writeCache(documentId, { ...cache, persistedScene: snapshot, saveDirectory: null })
-          const stillDirty = cache.scene?.contents !== serialized
-          patchDocument(documentId, { dirty: stillDirty })
-          relocateDocument(documentId, response.path)
-          if (liveIdRef.current === documentId) {
-            saveDirectoryRef.current = null
-            persistedRef.current = snapshot
-            updateDirtyState(sceneSnapshotRef.current)
-            setMessage(`Saved ${baseName(response.path)}.${stillDirty ? ' Newer changes remain unsaved.' : ''}`)
-            if (!stillDirty) showSaveFeedback('excalidraw')
-          }
-        }
-        refreshRecents()
-        refreshProjectFiles()
-      } catch (error) {
-        if (liveIdRef.current === documentId && errorMessage(error, '') !== 'Save cancelled') {
-          console.error('[excalibur] save_excalidraw_file failed', error)
-          setMessage(errorMessage(error, 'Unable to save drawing.'))
-        }
-      }
-    })
-  }, [
-    excalidrawApi,
-    captureIntoCache,
-    patchDocument,
-    queueDocumentSave,
-    readCache,
-    refreshProjectFiles,
-    refreshRecents,
-    relocateDocument,
-    showSaveFeedback,
-    updateDirtyState,
-    writeCache,
-  ])
-
   const handleExportPng = useCallback(() => {
     if (!excalidrawApi) {
       return
@@ -677,48 +505,19 @@ export function useExcalidrawDocument({
     }
   }, [excalidrawApi, getActiveDocument])
 
-  const handleRename = useCallback(
-    async (nextName: string) => {
-      const documentId = liveIdRef.current
-      if (!documentId) return
-      const currentPath = pathRef.current
-      if (!currentPath) {
-        setDocument(null, nextName)
-        if (autosaveSnapshotRef.current) {
-          setCurrentAutosave({ ...autosaveSnapshotRef.current, name: nextName, updatedAt: Date.now() })
-        }
-        return
-      }
-      try {
-        const nextPath = await api.renameFile(currentPath, nextName)
-        relocateDocument(documentId, nextPath)
-        if (liveIdRef.current === documentId) setMessage(`Renamed to ${baseName(nextPath)}.`)
-        refreshRecents()
-        refreshProjectFiles()
-      } catch (error) {
-        if (liveIdRef.current === documentId) setMessage(errorMessage(error, 'Unable to rename file.'))
-        throw error
-      }
-    },
-    [refreshProjectFiles, refreshRecents, relocateDocument, setCurrentAutosave, setDocument],
-  )
-
   return {
     api: excalidrawApi,
     setApi: setExcalidrawApi,
-    path,
-    name,
     message,
-    dirty,
     isRefittingText,
     recoverableAutosave,
     setMessage,
     captureIntoCache,
+    captureForSave,
     getCanvasOwner,
     loadDocument,
     releaseDocument,
     detachDocument,
-    relocateDocument,
     clearRecoverableAutosave,
     highlightElements,
     clearHighlight,
@@ -727,10 +526,8 @@ export function useExcalidrawDocument({
     requestFitToContent,
     clearPendingContents,
     handleChange,
-    handleSave,
     handleExportPng,
     handleFitToWindow,
     handleRefitText,
-    handleRename,
   }
 }

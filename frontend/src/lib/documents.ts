@@ -1,3 +1,4 @@
+import { restoreAppState, serializeAsJSON } from '@excalidraw/excalidraw'
 import type { NewDocumentInput } from '../hooks/useOpenDocuments'
 import type { DiagramKind, ExcalidrawData, ExcalidrawSceneSnapshot, OpenFileResponse } from '../types'
 import { parseMermaidDiagramType } from './mermaidDiagramType'
@@ -43,7 +44,6 @@ export function kindLabel(kind: DiagramKind) {
 export function excalidrawSnapshotFromContents(contents: string): ExcalidrawSceneSnapshot {
   const raw = parseExcalidrawContents(contents)
   return { contents, hasContent: raw.elements.some(element => !(element as { isDeleted?: boolean }).isDeleted) }
-
 }
 
 export function parseExcalidrawContents(contents: string): ExcalidrawData {
@@ -56,6 +56,21 @@ export function parseExcalidrawContents(contents: string): ExcalidrawData {
   return raw as ExcalidrawData
 }
 
+// Supply the same file-owned defaults for comparison and canvas initialization.
+// Missing fields must not inherit a previous tab's background or grid settings.
+export function prepareDrawing(contents: string) {
+  const raw = parseExcalidrawContents(contents)
+  const defaults = restoreAppState(raw.appState ?? {}, null)
+  const { appState } = JSON.parse(serializeAsJSON([], defaults, {}, 'local')) as ExcalidrawData
+  const elements = raw.elements.map(value => {
+    const element = { ...(value as Record<string, unknown>) }
+    if (!Array.isArray(element.groupIds)) element.groupIds = []
+    element.boundElements ??= null
+    return element
+  })
+  return { elements, appState, files: raw.files ?? {} }
+}
+
 /**
  * Tab contents for a file that was just read from disk. Existing files are for
  * reading first, so they open in view mode whichever route brought them in.
@@ -65,7 +80,7 @@ export function documentInputForFile(kind: DiagramKind, file: OpenFileResponse):
     const snapshot = excalidrawSnapshotFromContents(file.contents)
     return {
       kind,
-      path: file.path,
+      path: file.path, revision: file.revision,
       name: file.name ? fileStem(file.name) : fileStem(file.path),
       displayName: file.display_name,
       mode: 'view',
@@ -74,7 +89,7 @@ export function documentInputForFile(kind: DiagramKind, file: OpenFileResponse):
   }
   return {
     kind,
-    path: file.path,
+    path: file.path, revision: file.revision,
     name: fileStem(file.path),
     displayName: file.display_name,
     title: parseMermaidTitle(file.contents),

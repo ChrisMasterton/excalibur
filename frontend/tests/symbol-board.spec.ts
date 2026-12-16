@@ -175,6 +175,7 @@ test('a document that will not load keeps its card and says nothing', async ({ p
   await page.goto('/')
   await pickUser(page)
 
+  await expect(references(page).locator('.symbol-hit')).toHaveCount(3)
   // The drawing goes missing after the index has already read it.
   await page.evaluate(() => {
     const files = window.__PLAYWRIGHT_TAURI_SEED__?.files

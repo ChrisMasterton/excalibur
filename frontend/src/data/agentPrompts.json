@@ -1,0 +1,83 @@
+[
+  {
+    "id": "overview",
+    "label": "Architectural overview",
+    "field": null,
+    "fieldLabel": "",
+    "fieldPlaceholder": "",
+    "multiline": false,
+    "missingMessage": "",
+    "placeholder": "",
+    "task": [
+      "Analyse this codebase and produce Mermaid diagrams giving an architectural overview of it: what the major components are, what each is responsible for, and how they talk to each other.",
+      "",
+      "- Start with a `flowchart` of the top-level components and the flow between them.",
+      "- Add a `classDiagram` for the core types and their relationships where the code has them.",
+      "- Follow the real code before drawing anything; do not diagram what you assume is there."
+    ]
+  },
+  {
+    "id": "feature",
+    "label": "Feature deep-dive",
+    "field": "feature",
+    "fieldLabel": "Feature",
+    "fieldPlaceholder": "e.g. Checkout and payment capture",
+    "multiline": false,
+    "missingMessage": "Name the feature to dig into.",
+    "placeholder": "<feature>",
+    "task": [
+      "Analyse this codebase and produce Mermaid diagrams explaining the \"{{input}}\" feature in depth: the pieces it is built from, how they fit together, and what happens when it runs.",
+      "",
+      "- Add a `classDiagram` for the types the feature is built from, with the relationships between them.",
+      "- Add a `sequenceDiagram` for its main path end to end, including the failure branches a reader would need.",
+      "- Follow the real code before drawing anything; do not diagram what you assume is there."
+    ]
+  },
+  {
+    "id": "er",
+    "label": "ER / data model",
+    "field": null,
+    "fieldLabel": "",
+    "fieldPlaceholder": "",
+    "multiline": false,
+    "missingMessage": "",
+    "placeholder": "",
+    "task": [
+      "Analyse this codebase and produce Mermaid `erDiagram` diagrams of its data model: the entities it persists, their keys and attributes, and the relationships between them.",
+      "",
+      "- Take the entities from the real schema (migrations, models, or DDL), not from guesswork.",
+      "- Mark cardinality on every relationship, and mark primary and foreign keys.",
+      "- Split a large model across several diagrams rather than crowding one."
+    ]
+  },
+  {
+    "id": "sequence",
+    "label": "Sequence for a flow",
+    "field": "flow",
+    "fieldLabel": "Flow",
+    "fieldPlaceholder": "e.g. A user signs in with a magic link",
+    "multiline": false,
+    "missingMessage": "Name the flow to trace.",
+    "placeholder": "<flow>",
+    "task": [
+      "Analyse this codebase and produce Mermaid `sequenceDiagram` diagrams for the \"{{input}}\" flow: every participant it touches, in the order it touches them.",
+      "",
+      "- Follow the real call path through the code, from the entry point to the result.",
+      "- Include the error and retry branches that change what a reader would expect.",
+      "- Give a significant alternative path its own diagram rather than crowding one."
+    ]
+  },
+  {
+    "id": "free",
+    "label": "Free text",
+    "field": "freeText",
+    "fieldLabel": "Task",
+    "fieldPlaceholder": "Describe what the agent should diagram…",
+    "multiline": true,
+    "missingMessage": "Describe the diagrams you want.",
+    "placeholder": "<describe the diagrams you want>",
+    "task": [
+      "{{input}}"
+    ]
+  }
+]

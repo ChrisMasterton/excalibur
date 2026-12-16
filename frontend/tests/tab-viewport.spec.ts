@@ -1,3 +1,4 @@
+import { newDocument } from './support'
 import { expect, test, type Page } from '@playwright/test'
 import { installTauriMock, seedBackend, type MockSeed } from './support'
 
@@ -135,7 +136,7 @@ test('each Mermaid tab keeps its own preview zoom and pan', async ({ page }) => 
   // The zoom survives a trip through the other workspace too.
   await page.getByRole('tab', { name: 'one' }).click()
   await expect(percent).toHaveText(zoomed ?? '')
-  await page.getByRole('tab', { name: 'Excalidraw' }).click()
+  await newDocument(page, 'Excalidraw')
   await page.getByRole('tab', { name: 'one' }).click()
   await expect(percent).toHaveText(zoomed ?? '')
 })
@@ -177,7 +178,7 @@ test('each Excalidraw tab keeps its own canvas zoom and scroll', async ({ page }
   await expect(page.locator('.canvas-frame .scroll-back-to-content')).toBeVisible()
 
   // Round-tripping through the Mermaid workspace keeps it too.
-  await page.getByRole('tab', { name: 'Mermaid' }).click()
+  await newDocument(page, 'Mermaid')
   await page.getByRole('tab', { name: 'first' }).click()
   await expect(zoom).toHaveText(zoomed ?? '')
   await expect(page.locator('.canvas-frame .scroll-back-to-content')).toBeVisible()
